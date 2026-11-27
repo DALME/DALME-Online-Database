@@ -39,14 +39,32 @@ def test_preferences_list_returns_only_the_users_own(preferences_view, preferenc
 
 
 @pytest.mark.django_db
-def test_preferences_update_refuses_another_users_preference(preferences_view, preference_key, arf, user, factories):
+@pytest.mark.parametrize(('method', 'action'), [('put', 'update'), ('patch', 'partial_update')])
+def test_preferences_update_changes_the_users_own_preference(
+    preferences_view, preference_key, arf, user, method, action
+):
+    value = fake.uuid4()
+    request = getattr(arf, method)(f'/api/preferences/{preference_key.name}/', {'value': value}, format='json')
+    force_authenticate(request, user=user)
+
+    response = preferences_view.as_view({method: action}, detail=True)(request, pk=preference_key.name)
+
+    assert response.status_code == status.HTTP_200_OK
+    assert Preference.objects.get(user=user, key=preference_key).data == value
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(('method', 'action'), [('put', 'update'), ('patch', 'partial_update')])
+def test_preferences_update_refuses_another_users_preference(
+    preferences_view, preference_key, arf, user, factories, method, action
+):
     other = factories.users.create()
     theirs = Preference.objects.get(user=other, key=preference_key)
-    request = arf.put(f'/api/preferences/{preference_key.name}/', {'value': fake.uuid4()}, format='json')
+    request = getattr(arf, method)(f'/api/preferences/{preference_key.name}/', {'value': fake.uuid4()}, format='json')
     force_authenticate(request, user=user)
 
     with mock.patch.object(preferences_view, 'get_object', return_value=theirs):
-        response = preferences_view.as_view({'put': 'update'})(request, pk=preference_key.name)
+        response = preferences_view.as_view({method: action}, detail=True)(request, pk=preference_key.name)
 
     assert response.status_code == status.HTTP_403_FORBIDDEN
     theirs.refresh_from_db()

@@ -49,7 +49,7 @@ class Preferences(viewsets.ModelViewSet):
         serializer = PreferenceSerializer(prefs, many=True)
         return Response(serializer.data, 200)
 
-    def update(self, request, pk=None):
+    def update(self, request, pk=None, **kwargs):  # noqa: ARG002
         """Update preference."""
         value = request.data.get('value')
         if not pk or value is None:
