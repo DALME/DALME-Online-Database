@@ -14,6 +14,15 @@ from .oauth import UserFactory
 
 
 # --- Snippet/utility models ---
+class GradientFactory(factory.django.DjangoModelFactory):
+    class Meta:
+        model = 'webgradients.Gradient'
+
+    colour_1 = factory.Faker('hex_color')
+    colour_2 = factory.Faker('hex_color')
+    angle = factory.LazyFunction(lambda: str(fake.random_int(max=359)))
+
+
 class SponsorFactory(factory.django.DjangoModelFactory):
     class Meta:
         model = 'web.Sponsor'

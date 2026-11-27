@@ -12,7 +12,7 @@ from tests.factories.domain import (
     TaskFactory,
     TaskListFactory,
 )
-from tests.factories.oauth import GroupFactory, GroupPropertiesFactory, UserFactory
+from tests.factories.oauth import ApplicationFactory, GroupFactory, GroupPropertiesFactory, UserFactory
 from tests.factories.tenants import DomainModelFactory, TenantModelFactory
 from tests.factories.web import (
     BibliographyFactory,
@@ -25,6 +25,7 @@ from tests.factories.web import (
     FeaturesFactory,
     FlatFactory,
     FooterLinkFactory,
+    GradientFactory,
     HomeFactory,
     PeopleFactory,
     SectionFactory,
@@ -61,6 +62,8 @@ class ResourceFactory:
         'user_groups': GroupFactory,
         'user_group_properties': GroupPropertiesFactory,
         'users': UserFactory,
+        'oauth_applications': ApplicationFactory,
+        'gradients': GradientFactory,
         'team_members': TeamMemberFactory,
         'team_member_roles': TeamMemberRoleFactory,
         'owned_models': OwnedModelFactory,
