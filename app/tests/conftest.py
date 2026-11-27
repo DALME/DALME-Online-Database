@@ -4,7 +4,7 @@ import contextlib
 import uuid
 
 import pytest
-from django_tenants.utils import schema_context
+from django_tenants.utils import schema_context, tenant_context
 from rest_framework.test import APIRequestFactory
 
 from django.conf import settings
@@ -104,15 +104,21 @@ def other_tenant(db):  # noqa: ARG001
 
 @pytest.fixture
 def as_tenant():
-    """Inject a context manager that binds a tenant, as the middleware does per request."""
+    """Inject a context manager that runs as a tenant, as a request does.
+
+    It binds the tenant's schema and the current tenant together, and restores
+    both on exit.
+
+    """
 
     @contextlib.contextmanager
     def bind(tenant):
-        token = _tenant.set(tenant)
-        try:
-            yield tenant
-        finally:
-            _tenant.reset(token)
+        with tenant_context(tenant):
+            token = _tenant.set(tenant)
+            try:
+                yield tenant
+            finally:
+                _tenant.reset(token)
 
     return bind
 

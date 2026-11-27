@@ -10,7 +10,7 @@ from tests.factories.fakers import fake
 
 
 @pytest.mark.django_db
-@pytest.mark.usefixtures('project_schema')
+@pytest.mark.usefixtures('current_tenant')
 def test_a_page_takes_the_gradient_of_its_section(factories):
     gradient = factories.gradients.create()
     home = factories.home_pages.create()
