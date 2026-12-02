@@ -88,9 +88,9 @@ package = false
 
 [tool.pytest.ini_options]
 DJANGO_SETTINGS_MODULE = 'app.settings'
-# pytest-randomly reseeds Faker and factory_boy each run and prints the seed.
-# It keeps file order until #82 removes the tests' dependence on it.
-addopts = "--strict-markers --reuse-db --randomly-dont-reorganize"
+# pytest-randomly shuffles the tests and reseeds Faker and factory_boy each run,
+# and prints the seed, so `-p randomly --randomly-seed=<seed>` replays a run.
+addopts = "--strict-markers --reuse-db"
 markers = [
   "integration: marks integration tests",
   "property: marks property tests",

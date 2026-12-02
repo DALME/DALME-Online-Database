@@ -46,8 +46,10 @@ before its fix, and the test is watched failing for the reason it claims.
   (`domain/api/resources/agents/endpoints.py:24`). A test can only import a
   viewset once the database is available.
 - A tenanted manager raises "object is not bound" when no tenant is current.
-  No fixture binds one yet, so some tests mock `get_current_tenant` module by
-  module (#59).
+  Bind one with `as_tenant` or `current_tenant`, which bind the schema as
+  well, and never mock `get_current_tenant`. The URL configurations are
+  imported once per session with a tenant bound (`url_configurations`),
+  because their filtersets build tenanted querysets on import (#75).
 
 ## Management commands
 

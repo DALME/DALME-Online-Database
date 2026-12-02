@@ -1,6 +1,7 @@
 """Configure pytest for the tests module."""
 
 import contextlib
+import importlib
 import uuid
 
 import pytest
@@ -8,6 +9,7 @@ from django_tenants.utils import schema_context, tenant_context
 from rest_framework.test import APIRequestFactory
 
 from django.conf import settings
+from django.core.cache import cache
 from django.core.management import call_command
 from django.db import connections
 
@@ -100,6 +102,38 @@ def public_tenant():
 def other_tenant(db):  # noqa: ARG001
     """Inject a second project tenant, distinct from `test_tenant`."""
     return Tenant.objects.get(schema_name='pharmacopeias')
+
+
+@pytest.fixture(scope='session', autouse=True)
+def url_configurations(django_db_setup, django_db_blocker):  # noqa: ARG001
+    """Import both URL configurations once, before any test runs.
+
+    Their filtersets build tenanted querysets when the classes are defined, so
+    the first import needs the database and a bound tenant (#75). Importing
+    them here means no test depends on being the first to do it.
+
+    """
+    with django_db_blocker.unblock():
+        tenant = Domain.objects.filter(tenant__tenant_type=TenantTypes.PROJECT).first().tenant
+        token = _tenant.set(tenant)
+        try:
+            importlib.import_module('app.urls.urls')
+            importlib.import_module('app.urls.urls_tenant')
+        finally:
+            _tenant.reset(token)
+
+
+@pytest.fixture(autouse=True)
+def empty_cache():
+    """Leave the cache empty after every test.
+
+    A rolled-back transaction cannot undo a cache entry, and Wagtail caches
+    site root paths process-wide, so a site one test creates would otherwise
+    outlive it and break a later test that looks it up.
+
+    """
+    yield
+    cache.clear()
 
 
 @pytest.fixture
