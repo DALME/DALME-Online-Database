@@ -10,10 +10,8 @@ from web.wagtail_hooks.redirects_before_serving import add_redirects_before_serv
 
 @pytest.mark.urls('app.urls.urls_tenant')
 @pytest.mark.django_db
-@mock.patch('app.abstract.custom_manager.get_current_tenant')
 @mock.patch('web.wagtail_hooks.redirects_before_serving.redirect')
-def test_redirects_root_page(mock_redirect, mock_get_current_tenant, test_site, test_tenant, rf):
-    mock_get_current_tenant.return_value = test_tenant
+def test_redirects_root_page(mock_redirect, test_site, rf):
     home_page = test_site.root_page
     assert home_page.is_root()
     request = rf.get('/', headers={'HOST': test_site.hostname})
@@ -24,10 +22,8 @@ def test_redirects_root_page(mock_redirect, mock_get_current_tenant, test_site, 
 
 @pytest.mark.urls('app.urls.urls_tenant')
 @pytest.mark.django_db
-@mock.patch('app.abstract.custom_manager.get_current_tenant')
 @mock.patch('web.wagtail_hooks.redirects_before_serving.redirect')
-def test_redirects_section_with_child(mock_redirect, mock_get_current_tenant, test_site, test_tenant, rf):
-    mock_get_current_tenant.return_value = test_tenant
+def test_redirects_section_with_child(mock_redirect, test_site, rf):
     home_page = test_site.root_page
     section = home_page.get_children().type(Section).first().specific
     assert section._meta.label == 'web.Section'  # noqa: SLF001
@@ -40,10 +36,8 @@ def test_redirects_section_with_child(mock_redirect, mock_get_current_tenant, te
 
 @pytest.mark.urls('app.urls.urls_tenant')
 @pytest.mark.django_db
-@mock.patch('app.abstract.custom_manager.get_current_tenant')
 @mock.patch('web.wagtail_hooks.redirects_before_serving.redirect')
-def test_redirects_section_without_child(mock_redirect, mock_get_current_tenant, factories, test_site, test_tenant, rf):
-    mock_get_current_tenant.return_value = test_tenant
+def test_redirects_section_without_child(mock_redirect, factories, test_site, rf):
     home_page = test_site.root_page
     section = factories.pages_sections.create(parent=home_page)
     assert section._meta.label == 'web.Section'  # noqa: SLF001
@@ -57,9 +51,7 @@ def test_redirects_section_without_child(mock_redirect, mock_get_current_tenant,
 
 @pytest.mark.urls('app.urls.urls_tenant')
 @pytest.mark.django_db
-@mock.patch('app.abstract.custom_manager.get_current_tenant')
-def test_no_redirect_for_other_pages(mock_get_current_tenant, test_site, factories, test_tenant, rf):
-    mock_get_current_tenant.return_value = test_tenant
+def test_no_redirect_for_other_pages(test_site, factories, rf):
     home_page = test_site.root_page
     page = factories.flat_pages.create(parent=home_page)
     request = rf.get(f'{page.get_full_url()}', headers={'HOST': test_site.hostname})

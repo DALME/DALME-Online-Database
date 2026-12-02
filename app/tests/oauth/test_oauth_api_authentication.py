@@ -1,7 +1,6 @@
 """Test the oauth authentication API."""
 
 import json
-from unittest import mock
 
 import pytest
 from freezegun import freeze_time
@@ -24,9 +23,8 @@ def test_oauth_token_missing_grant_type(rf):
 
 @pytest.mark.urls('app.urls.urls_tenant')
 @pytest.mark.django_db
-@mock.patch('app.abstract.custom_manager.get_current_tenant')
-def test_oauth_authorization_code_no_credentials(mock_get_current_tenant, arf, test_domain, log):
-    mock_get_current_tenant.return_value = test_domain.tenant
+@pytest.mark.usefixtures('current_tenant')
+def test_oauth_authorization_code_no_credentials(arf, test_domain, log):
     view = AuthorizationCode.as_view()
     url = reverse('oauth:authorization-code')
     request = arf.get(url, format='json', headers={'HOST': test_domain.domain})

@@ -1,8 +1,5 @@
 """Tests for TenantMixin functionality."""
 
-import os
-from unittest import mock
-
 import pytest
 
 from django.db import models
@@ -30,12 +27,11 @@ def test_objects_and_unscoped_managers_exist(factories, current_tenant):  # noqa
     assert hasattr(instance._meta.model, 'unscoped')  # noqa: SLF001
 
 
-@pytest.mark.django_db
-def test_save_does_not_set_tenant_if_data_migration(factories, test_tenant):
-    with (
-        mock.patch.dict(os.environ, {'DATA_MIGRATION': '1'}),
-        mock.patch('tenants.models.tenant_mixin.get_current_tenant') as mock_get_current_tenant,
-    ):
-        instance = factories.tenanted_models.create(tenant=test_tenant)
-        instance.save()
-        mock_get_current_tenant.assert_not_called()
+def test_a_data_migration_save_does_not_fill_the_tenant(factories, monkeypatch):
+    # With nothing bound, a normal save raises for the missing current tenant.
+    monkeypatch.setenv('DATA_MIGRATION', '1')
+    instance = factories.tenanted_models.build()
+
+    instance.save()
+
+    assert instance.tenant_id is None
