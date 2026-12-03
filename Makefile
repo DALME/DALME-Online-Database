@@ -1,5 +1,6 @@
 # IDA project Makefile
 .DEFAULT_GOAL := help
+MAKEFLAGS += --no-print-directory
 
 export ROOT := $(CURDIR)
 export CONFIG := $(ROOT)/config
