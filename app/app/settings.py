@@ -5,6 +5,7 @@ Uses: https://github.com/jazzband/django-configurations
 """
 
 import dataclasses
+import datetime
 import enum
 import json
 import os
@@ -13,6 +14,14 @@ from pathlib import Path
 import elasticsearch
 import structlog
 from configurations import Configuration, pristinemethod
+
+from django.core.exceptions import ImproperlyConfigured
+from django.utils.functional import lazy
+
+THIRTY_SECONDS = datetime.timedelta(seconds=30)
+ONE_HOUR = datetime.timedelta(hours=1)
+TWO_WEEKS = datetime.timedelta(weeks=2)
+ONE_YEAR = datetime.timedelta(weeks=52, days=1)
 
 
 class TenantTypes(str, enum.Enum):
@@ -35,6 +44,20 @@ class TENANT:
         return iter(dataclasses.astuple(self))
 
 
+def current_project_name():
+    """Name the project whose schema the connection is on.
+
+    Wagtail reads `WAGTAIL_SITE_NAME` itself, so the setting is computed on
+    each read rather than written per request: settings are shared by every
+    thread in the process. The public schema has no CMS, and IDA names it.
+
+    """
+    # Imported here because this module is loaded before the database is.
+    from django.db import connection
+
+    return getattr(getattr(connection, 'tenant', None), 'name', 'IDA')
+
+
 class Base(Configuration):
     """Common, inherited settings."""
 
@@ -42,6 +65,21 @@ class Base(Configuration):
     PROJECT_ROOT = BASE_DIR / 'app'
 
     ENV = os.environ.get('ENV', 'development')
+
+    @classmethod
+    def setup(cls):
+        """Refuse to load under any `ENV` but the configuration's own.
+
+        `ENV` and `DJANGO_CONFIGURATION` are set separately (the Makefile, the
+        Dockerfile, Terraform and `manage.py`), so a mismatch fails here rather
+        than running one environment's settings in another.
+
+        """
+        super().setup()
+        if cls.ENV != cls.ENVIRONMENT:
+            msg = f'The {cls.__name__} configuration needs ENV={cls.ENVIRONMENT!r}, not {cls.ENV!r}.'
+            raise ImproperlyConfigured(msg)
+
     DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
     AUTH_USER_MODEL = 'oauth.User'
     TENANT_MODEL = 'tenants.Tenant'
@@ -56,9 +94,8 @@ class Base(Configuration):
     LOGOUT_REDIRECT_URL = '/'
     LOGOUT_URL = '/db/?logout=true'
     TIME_ZONE = 'America/New_York'
-    SQL_TIMEOUT = 30000
+    SQL_TIMEOUT = int(THIRTY_SECONDS.total_seconds() * 1000)  # Milliseconds, as statement_timeout takes.
     USE_I18N = True
-    USE_L10N = True
     USE_TZ = True
     WSGI_APPLICATION = 'app.wsgi.application'
 
@@ -106,7 +143,6 @@ class Base(Configuration):
         'wagtail.users',
         # IDA apps.
         'tenants',
-        'oauth',
         'app',
         'domain',
         'search',
@@ -149,6 +185,9 @@ class Base(Configuration):
         'public': {
             'APPS': [
                 'django.contrib.contenttypes',
+                # Ahead of `django.contrib.auth`, so its `createsuperuser`
+                # shadows the builtin.
+                'oauth',
                 'django.contrib.auth',
                 'django.contrib.admin',
                 'django.contrib.sessions',
@@ -160,7 +199,9 @@ class Base(Configuration):
         },
         'project': {
             'APPS': [
-                # NOTE: GHP: do these belong here?
+                # Each project keeps its own admin log, because the log points at CMS
+                # objects by id and ids repeat across schemas. Its sessions then live
+                # with the project whose host set the cookie.
                 'django.contrib.admin',
                 'django.contrib.sessions',
                 'django.contrib.messages',
@@ -179,9 +220,9 @@ class Base(Configuration):
         'tenants.middleware.TenantContextMiddleware',
         'django_structlog.middlewares.RequestMiddleware',
         'django.middleware.security.SecurityMiddleware',
+        'django_permissions_policy.PermissionsPolicyMiddleware',
         'django.middleware.csrf.CsrfViewMiddleware',
         'app.middleware.SubdomainRedirectMiddleware',
-        'django_structlog.middlewares.RequestMiddleware',
         'django.contrib.sessions.middleware.SessionMiddleware',
         'django.contrib.auth.middleware.AuthenticationMiddleware',
         'django_currentuser.middleware.ThreadLocalUserMiddleware',
@@ -190,6 +231,11 @@ class Base(Configuration):
         'maintenance_mode.middleware.MaintenanceModeMiddleware',
         'wagtail.contrib.redirects.middleware.RedirectMiddleware',
     ]
+
+    # nginx is the single arbiter of URL slash conventions
+    # (`config/nginx/*/nginx.conf`), so a Django 404 is a real 404, not a
+    # redirect that turns a POST into a GET.
+    APPEND_SLASH = False
 
     @property
     def TEMPLATES(self):
@@ -206,7 +252,6 @@ class Base(Configuration):
                         'django.template.context_processors.request',
                         'django.contrib.auth.context_processors.auth',
                         'django.contrib.messages.context_processors.messages',
-                        'django.template.context_processors.request',
                         'wagtail.contrib.settings.context_processors.settings',
                     ],
                     'debug': self.DEBUG,
@@ -294,6 +339,20 @@ class Base(Configuration):
                 'PASSWORD': self.POSTGRES_PASSWORD,
                 'HOST': self.POSTGRES_HOST,
                 'PORT': self.POSTGRES_PORT,
+                'CONN_HEALTH_CHECKS': True,
+                'CONN_MAX_AGE': 0,  # The pool holds connections; Django must not as well.
+                'OPTIONS': {
+                    'connect_timeout': 10,
+                    # Each gthread worker runs 4 threads, each holding one
+                    # connection, so max_size leaves room above that.
+                    'pool': {
+                        'min_size': 1,
+                        'max_size': 10,
+                        'max_idle': 60,
+                        'max_lifetime': 300,
+                        'reconnect_timeout': 5,
+                    },
+                },
             },
             'dam': {
                 'ENGINE': 'django.db.backends.mysql',
@@ -302,85 +361,120 @@ class Base(Configuration):
                 'PASSWORD': self.DAM_DB_PASSWORD,
                 'HOST': self.DAM_DB_HOST,
                 'PORT': self.DAM_DB_PORT,
+                # PyMySQL tries TLS whenever the server offers it, and the DAM's
+                # MySQL 5.7 cannot complete a handshake modern OpenSSL accepts.
+                # mysqlclient never attempted TLS here, so this keeps parity.
+                'OPTIONS': {'ssl_disabled': True},
             },
         }
 
-    LOG_LEVEL = os.environ.get('LOG_LEVEL', 'INFO')
-    LOGGING = {
-        'version': 1,
-        'disable_existing_loggers': False,
-        'formatters': {
-            'colored_console': {
-                '()': structlog.stdlib.ProcessorFormatter,
-                'processor': structlog.dev.ConsoleRenderer(colors=True),
-            },
-            'json_formatter': {
-                '()': structlog.stdlib.ProcessorFormatter,
-                'processor': structlog.processors.JSONRenderer(),
-            },
-            'key_value': {
-                '()': structlog.stdlib.ProcessorFormatter,
-                'processor': structlog.processors.KeyValueRenderer(
-                    key_order=['timestamp', 'level', 'event', 'logger'],
-                ),
-            },
-        },
-        'handlers': {
-            'console': {
-                'class': 'logging.StreamHandler',
-                'formatter': 'colored_console',
-            },
-            'flat_line': {
-                'class': 'logging.StreamHandler',
-                'formatter': 'key_value',
-            },
-            'json': {
-                'class': 'logging.StreamHandler',
-                'formatter': 'json_formatter',
-            },
-            'null': {
-                'class': 'logging.NullHandler',
-            },
-        },
-        'root': {
-            'handlers': ['console'],
-            'level': LOG_LEVEL,
-        },
-        'loggers': {
-            'django_structlog': {
-                'level': LOG_LEVEL,
-            },
-            'app': {
-                'level': LOG_LEVEL,
-            },
-            'domain': {
-                'level': LOG_LEVEL,
-            },
-            'web': {
-                'level': LOG_LEVEL,
-            },
-            'gunicorn.access': {
-                'level': LOG_LEVEL,
-            },
-            'gunicorn.error': {
-                'level': LOG_LEVEL,
-            },
-            'django.request': {
-                'handlers': ['null'],
-                'propagate': False,
-            },
-            # Prevent extreme logging noise when the app is crawled in prod.
-            'django.security.DisallowedHost': {
-                'handlers': ['null'],
-                'propagate': False,
-            },
-            # Nulled to prefer structlog middleware.
-            'django.server': {
-                'handlers': ['null'],
-                'propagate': False,
-            },
-        },
+    # Browser features the sites never use, denied to every page and frame.
+    PERMISSIONS_POLICY = {
+        'accelerometer': [],
+        'ambient-light-sensor': [],
+        'autoplay': [],
+        'camera': [],
+        'display-capture': [],
+        'encrypted-media': [],
+        # The editors' app has a full screen button (`NavBar.vue`).
+        'fullscreen': ['self'],
+        'geolocation': [],
+        'gyroscope': [],
+        'magnetometer': [],
+        'microphone': [],
+        'midi': [],
+        'payment': [],
+        'usb': [],
     }
+
+    LOG_LEVEL = os.environ.get('LOG_LEVEL', 'INFO')
+
+    @property
+    def LOGGING(self):
+        # Colour only where a person reads a terminal; deploy logs go to
+        # CloudWatch, where escape codes are noise.
+        return {
+            'version': 1,
+            'disable_existing_loggers': False,
+            'formatters': {
+                'console': {
+                    '()': structlog.stdlib.ProcessorFormatter,
+                    'processor': structlog.dev.ConsoleRenderer(colors=self.IS_DEV),
+                    # Django's and gunicorn's own records pass through here
+                    # too, so they get the same level, name and time.
+                    'foreign_pre_chain': [
+                        structlog.stdlib.add_log_level,
+                        structlog.stdlib.add_logger_name,
+                        structlog.processors.TimeStamper(fmt='iso'),
+                    ],
+                },
+                'json_formatter': {
+                    '()': structlog.stdlib.ProcessorFormatter,
+                    'processor': structlog.processors.JSONRenderer(),
+                },
+                'key_value': {
+                    '()': structlog.stdlib.ProcessorFormatter,
+                    'processor': structlog.processors.KeyValueRenderer(
+                        key_order=['timestamp', 'level', 'event', 'logger'],
+                    ),
+                },
+            },
+            'handlers': {
+                'console': {
+                    'class': 'logging.StreamHandler',
+                    'formatter': 'console',
+                },
+                'flat_line': {
+                    'class': 'logging.StreamHandler',
+                    'formatter': 'key_value',
+                },
+                'json': {
+                    'class': 'logging.StreamHandler',
+                    'formatter': 'json_formatter',
+                },
+                'null': {
+                    'class': 'logging.NullHandler',
+                },
+            },
+            'root': {
+                'handlers': ['console'],
+                'level': self.LOG_LEVEL,
+            },
+            'loggers': {
+                'django_structlog': {
+                    'level': self.LOG_LEVEL,
+                },
+                'app': {
+                    'level': self.LOG_LEVEL,
+                },
+                'domain': {
+                    'level': self.LOG_LEVEL,
+                },
+                'web': {
+                    'level': self.LOG_LEVEL,
+                },
+                'gunicorn.access': {
+                    'level': self.LOG_LEVEL,
+                },
+                'gunicorn.error': {
+                    'level': self.LOG_LEVEL,
+                },
+                'django.request': {
+                    'handlers': ['null'],
+                    'propagate': False,
+                },
+                # Prevent extreme logging noise when the app is crawled in prod.
+                'django.security.DisallowedHost': {
+                    'handlers': ['null'],
+                    'propagate': False,
+                },
+                # Nulled to prefer structlog middleware.
+                'django.server': {
+                    'handlers': ['null'],
+                    'propagate': False,
+                },
+            },
+        }
 
     AUTHENTICATION_BACKENDS = ['django.contrib.auth.backends.ModelBackend']
     PASSWORD_MINIMUM_LENGTH = 8
@@ -404,10 +498,10 @@ class Base(Configuration):
     ]
 
     OAUTH2_PROVIDER_APPLICATION_MODEL = 'oauth.Application'
-    OAUTH2_ACCESS_TOKEN_EXPIRY = os.environ.get('OAUTH2_ACCESS_TOKEN_EXPIRY', '3600')  # 1 hour
-    OAUTH2_REFRESH_TOKEN_COOKIE_EXPIRY = os.environ.get(
-        'OAUTH2_REFRESH_TOKEN_COOKIE_EXPIRY', str(3600 * 24 * 14)
-    )  # 14 days
+    OAUTH2_ACCESS_TOKEN_EXPIRY = int(os.environ.get('OAUTH2_ACCESS_TOKEN_EXPIRY', ONE_HOUR.total_seconds()))
+    OAUTH2_REFRESH_TOKEN_COOKIE_EXPIRY = int(
+        os.environ.get('OAUTH2_REFRESH_TOKEN_COOKIE_EXPIRY', TWO_WEEKS.total_seconds()),
+    )
 
     OAUTH2_APPLICATION_DEFAULTS = {
         'algorithm': 'RS256',
@@ -464,6 +558,7 @@ class Base(Configuration):
 
     # Wagtail
     SITE_ID = 1
+    WAGTAIL_SITE_NAME = lazy(current_project_name, str)()
     WAGTAILADMIN_BASE_URL = 'cms/'
     WAGTAILADMIN_RICH_TEXT_EDITORS = {
         'default': {
@@ -506,8 +601,22 @@ class Base(Configuration):
         return '/api'
 
     DAM_URL = 'https://dam.dalme.org'
-    URL_PROTOCOL = 'http://' if IS_DEV else 'https://'
-    URL_PORT = ':8000' if IS_DEV else ''
+
+    @property
+    def DEV_PORT(self):
+        return os.environ.get('DEV_PORT', '8000')
+
+    @property
+    def NOTEBOOK_PORT(self):
+        return os.environ.get('NOTEBOOK_PORT', '8888')
+
+    @property
+    def URL_PROTOCOL(self):
+        return 'http://' if self.IS_DEV else 'https://'
+
+    @property
+    def URL_PORT(self):
+        return f':{self.DEV_PORT}' if self.IS_DEV else ''
 
     PLAUSIBLE_API_URL = 'https://plausible.io/api/v2/query'
     # A list of metrics to retrieve and store locally.
@@ -564,9 +673,13 @@ class Base(Configuration):
 class Development(Base):
     """Development settings."""
 
+    ENVIRONMENT = 'development'
     DEBUG = True
     DOTENV = os.environ.get('ENV_FILE')
-    BASE_URL = 'http://ida.localhost:8000'
+
+    @property
+    def BASE_URL(self):
+        return f'http://ida.localhost{self.URL_PORT}'
 
     _TENANTS = {
         'IDA': {
@@ -593,20 +706,17 @@ class Development(Base):
     ]
 
     CORS_ALLOW_ALL_ORIGINS = False
-    CORS_ALLOW_CREDENTIALS = True
-    CORS_ALLOWED_ORIGINS = [
-        'http://ida.localhost:8000',
-        'http://dalme.localhost:8000',
-        'http://pharmacopeias.localhost:8000',
-        'http://localhost:8888',
-    ]
 
-    CSRF_TRUSTED_ORIGINS = [
-        'http://ida.localhost:8000',
-        'http://dalme.localhost:8000',
-        'http://pharmacopeias.localhost:8000',
-        'http://localhost:8888',
-    ]
+    @property
+    def CORS_ALLOWED_ORIGINS(self):
+        return [
+            *(f'http://{host}{self.URL_PORT}' for host in self.ALLOWED_HOSTS),
+            f'http://localhost:{self.NOTEBOOK_PORT}',
+        ]
+
+    @property
+    def CSRF_TRUSTED_ORIGINS(self):
+        return self.CORS_ALLOWED_ORIGINS
 
     CSRF_COOKIE_SECURE = False
     SESSION_COOKIE_SECURE = False
@@ -645,16 +755,25 @@ class Development(Base):
 
     @property
     def OAUTH2_PROVIDER(self):
-        """Configure OAuth and OIDC."""
-        with open(os.environ['OIDC_RSA_PRIVATE_KEY']) as f:
+        """Configure OAuth and OIDC.
+
+        Development and CI sign with the committed key in `app/.config`.
+
+        """
+        with (self.PROJECT_ROOT / '.config' / 'oidc.key').open() as f:
             return {
-                'ACCESS_TOKEN_EXPIRE_SECONDS': int(self.OAUTH2_ACCESS_TOKEN_EXPIRY),
+                'ACCESS_TOKEN_EXPIRE_SECONDS': self.OAUTH2_ACCESS_TOKEN_EXPIRY,
                 'ALLOWED_REDIRECT_URI_SCHEMES': ['http'],
                 'OAUTH2_VALIDATOR_CLASS': 'oauth.validators.OAuth2Validator',
                 'OIDC_ENABLED': True,
                 'OIDC_RP_INITIATED_LOGOUT_ENABLED': True,
                 'OIDC_RP_INITIATED_LOGOUT_ALWAYS_PROMPT': False,
                 'OIDC_RSA_PRIVATE_KEY': f.read(),
+                # Refresh tokens rotate on every use. The editor's app refreshes
+                # from more than one place at once, so the grace period lets the
+                # request that loses the race succeed rather than strand it.
+                'REFRESH_TOKEN_GRACE_PERIOD_SECONDS': 60,
+                'ROTATE_REFRESH_TOKEN': True,
                 'SCOPES': self.OAUTH2_SCOPES,
             }
 
@@ -730,6 +849,8 @@ class Development(Base):
 class Test(Development):
     """Test settings."""
 
+    ENVIRONMENT = 'test'
+
     # https://docs.djangoproject.com/en/4.2/ref/settings/#storages
     STORAGES = {
         'default': {
@@ -744,9 +865,10 @@ class Test(Development):
     }
 
 
-class CI(Development):
-    """Continuous integration pipeline settings."""
+class CI(Test):
+    """Continuous integration pipeline settings: the test configuration, with CI's services."""
 
+    ENVIRONMENT = 'ci'
     DEBUG = False
     SECRET_KEY = 'django-insecure-continuous-integration-environment-secret-key'
 
@@ -761,6 +883,7 @@ class CI(Development):
 class Production(Base):
     """Production settings."""
 
+    ENVIRONMENT = 'production'
     DEBUG = False
 
     def INSTALLED_APPS(self):
@@ -823,13 +946,16 @@ class Production(Base):
     def OAUTH2_PROVIDER(self):
         """Configure OAuth and OIDC."""
         return {
-            'ACCESS_TOKEN_EXPIRE_SECONDS': int(self.OAUTH2_ACCESS_TOKEN_EXPIRY),
+            'ACCESS_TOKEN_EXPIRE_SECONDS': self.OAUTH2_ACCESS_TOKEN_EXPIRY,
             'ALLOWED_REDIRECT_URI_SCHEMES': ['https'],
             'OAUTH2_VALIDATOR_CLASS': 'oauth.validators.OAuth2Validator',
             'OIDC_ENABLED': True,
             'OIDC_RP_INITIATED_LOGOUT_ENABLED': True,
             'OIDC_RP_INITIATED_LOGOUT_ALWAYS_PROMPT': False,
             'OIDC_RSA_PRIVATE_KEY': os.environ['OIDC_RSA_PRIVATE_KEY'],
+            # See Development: rotation with a grace period for concurrent refreshes.
+            'REFRESH_TOKEN_GRACE_PERIOD_SECONDS': 60,
+            'ROTATE_REFRESH_TOKEN': True,
             'SCOPES': self.OAUTH2_SCOPES,
         }
 
@@ -862,7 +988,7 @@ class Production(Base):
 
     SECURE_SSL_REDIRECT = False
     SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
-    SECURE_HSTS_SECONDS = 3600  # TODO: Increase to 31536000 when stable.
+    SECURE_HSTS_SECONDS = int(ONE_HOUR.total_seconds())  # TODO: Increase to ONE_YEAR when stable.
     SECURE_HSTS_INCLUDE_SUBDOMAINS = True
 
     AWS_DEFAULT_ACL = None
@@ -937,6 +1063,7 @@ class Production(Base):
 class Staging(Production):
     """Staging settings."""
 
+    ENVIRONMENT = 'staging'
     DEBUG = False
 
     _TENANTS = {

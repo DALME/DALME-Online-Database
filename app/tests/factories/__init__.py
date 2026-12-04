@@ -1,8 +1,18 @@
 """Interface for the tests.factories module."""
 
 from tests.factories.app import OwnedModelFactory, TenantedModelFactory, TrackedModelFactory, UUIDModelFactory
-from tests.factories.domain import OrganizationFactory, PersonFactory
-from tests.factories.oauth import GroupFactory, GroupPropertiesFactory, UserFactory
+from tests.factories.domain import (
+    DomainCollectionFactory,
+    OptionsListFactory,
+    OptionsValueFactory,
+    OrganizationFactory,
+    PersonFactory,
+    PreferenceKeyFactory,
+    RecordFactory,
+    TaskFactory,
+    TaskListFactory,
+)
+from tests.factories.oauth import ApplicationFactory, GroupFactory, GroupPropertiesFactory, UserFactory
 from tests.factories.tenants import DomainModelFactory, TenantModelFactory
 from tests.factories.web import (
     BibliographyFactory,
@@ -15,6 +25,7 @@ from tests.factories.web import (
     FeaturesFactory,
     FlatFactory,
     FooterLinkFactory,
+    GradientFactory,
     HomeFactory,
     PeopleFactory,
     SectionFactory,
@@ -41,9 +52,18 @@ class ResourceFactory:
     FACTORIES = {
         'organizations': OrganizationFactory,
         'people': PersonFactory,
+        'records': RecordFactory,
+        'collections': DomainCollectionFactory,
+        'options_lists': OptionsListFactory,
+        'options_values': OptionsValueFactory,
+        'preference_keys': PreferenceKeyFactory,
+        'task_lists': TaskListFactory,
+        'tasks': TaskFactory,
         'user_groups': GroupFactory,
         'user_group_properties': GroupPropertiesFactory,
         'users': UserFactory,
+        'oauth_applications': ApplicationFactory,
+        'gradients': GradientFactory,
         'team_members': TeamMemberFactory,
         'team_member_roles': TeamMemberRoleFactory,
         'owned_models': OwnedModelFactory,

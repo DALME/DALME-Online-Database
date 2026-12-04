@@ -45,7 +45,6 @@ const setExtent = (e) => {
       tooltip.setAttribute("class", "tei-tooltip");
       tooltip.setAttribute("data-toggle", "tooltip");
       e.appendChild(tooltip);
-      console.log("added tooltip");
     } else if (unit.startsWith("line") || unit.startsWith("page")) {
       if (quantity) {
         let qual = tagName === "SPACE" ? " blank " : " ";
@@ -91,7 +90,6 @@ const setTitle = (e) => {
   tooltip.setAttribute("class", "tei-tooltip");
   tooltip.setAttribute("data-toggle", "tooltip");
   e.appendChild(tooltip);
-  console.log("added tooltip");
   return e;
 };
 
@@ -192,7 +190,7 @@ export const idaTeiBehaviours = {
           /* eslint-disable */
           tooltip.setAttribute(
             "data-template",
-            '<div class="tooltip note" role="tooltip"><div class="arrow"></div><div class="tooltip-inner"></div></div>'
+            '<div class="tooltip note" role="tooltip"><div class="arrow"></div><div class="tooltip-inner"></div></div>',
           );
           e.innerHTML = '<i class="fas fa-sticky-note"></i>';
           e.appendChild(tooltip);

@@ -117,15 +117,8 @@ def test_get_targets_with_action_list_and_no_qs(base_policy, mock_view_list):
 
 
 @pytest.mark.django_db
-@mock.patch('oauth.models.user.get_current_tenant')
-def test_get_permissions_returns_permissions(
-    mock_get_current_tenant,
-    base_policy,
-    mock_view_list,
-    test_domain,
-    factories,
-):
-    mock_get_current_tenant.return_value = test_domain.tenant
+@pytest.mark.usefixtures('current_tenant')
+def test_get_permissions_returns_permissions(base_policy, mock_view_list, factories):
     groups = factories.user_groups.create_batch(3)
     user = factories.users.create(groups=groups)
     request = mock.Mock()

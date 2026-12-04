@@ -6,7 +6,7 @@ import structlog
 
 from django.conf import settings
 from django.core.management import call_command
-from django.core.management.base import BaseCommand
+from django.core.management.base import BaseCommand, CommandError
 
 from oauth.models import Application
 
@@ -41,7 +41,7 @@ class Command(BaseCommand):
         for tenant in settings.TENANTS():
             domains.append(tenant.value.domain)
 
-        domains = [f'http://{domain}:8000' if settings.IS_DEV else f'https://{domain}' for domain in domains]
+        domains = [f'{settings.URL_PROTOCOL}{domain}{settings.URL_PORT}' for domain in domains]
 
         redirect_uris = [f'{domain}/{self.CALLBACK_URL}' for domain in domains]
         post_logout_redirect_uris = [f'{domain}/' for domain in domains]
@@ -74,10 +74,11 @@ class Command(BaseCommand):
                     application.allowed_origins = ' '.join(domains)
                     application.save()
 
-                    logger.info('Created oauth application with client_id: %s', client_id=client_id)
+                    logger.info('Created oauth application', client_id=client_id)
                 else:
                     logger.error(output)  # noqa: TRY400
-                    logger.error('Failed to create oauth application')  # noqa: TRY400
+                    msg = 'Failed to create oauth application'
+                    raise CommandError(msg) from None
         else:
             application.client_id = client_id
             application.client_secret = client_secret
@@ -87,4 +88,4 @@ class Command(BaseCommand):
             application.post_logout_redirect_uris = ' '.join(post_logout_redirect_uris)
 
             application.save()
-            logger.info('Refreshed existing oauth application with client_id: %s', client_id=client_id)
+            logger.info('Refreshed existing oauth application', client_id=client_id)

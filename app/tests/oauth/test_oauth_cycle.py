@@ -70,16 +70,6 @@ def test_oauth_complete_cycle(  # noqa: PLR0915
             'level': 'info',
         },
         {
-            'request': f'GET {url}',
-            'user_agent': None,
-            'event': 'request_started',
-            'domain': test_domain.domain,
-            'tenant': mock.ANY,
-            'ip': '127.0.0.1',
-            'request_id': mock.ANY,
-            'level': 'info',
-        },
-        {
             'code': status.HTTP_403_FORBIDDEN,
             'request': f'GET {url}',
             'event': 'request_finished',
@@ -88,13 +78,6 @@ def test_oauth_complete_cycle(  # noqa: PLR0915
             'ip': '127.0.0.1',
             'user_id': None,
             'request_id': mock.ANY,
-            'level': 'warning',
-        },
-        {
-            'code': status.HTTP_403_FORBIDDEN,
-            'request': f'GET {url}',
-            'event': 'request_finished',
-            'user_id': None,
             'level': 'warning',
         },
     ]
@@ -130,16 +113,6 @@ def test_oauth_complete_cycle(  # noqa: PLR0915
             'level': 'info',
         },
         {
-            'request': f'POST {url}',
-            'user_agent': None,
-            'event': 'request_started',
-            'domain': test_domain.domain,
-            'ip': '127.0.0.1',
-            'tenant': mock.ANY,
-            'request_id': mock.ANY,
-            'level': 'info',
-        },
-        {
             'user': user,
             'event': 'User successfully logged in',
             'domain': test_domain.domain,
@@ -157,13 +130,6 @@ def test_oauth_complete_cycle(  # noqa: PLR0915
             'ip': '127.0.0.1',
             'tenant': mock.ANY,
             'request_id': mock.ANY,
-            'level': 'info',
-        },
-        {
-            'code': status.HTTP_202_ACCEPTED,
-            'request': f'POST {url}',
-            'event': 'request_finished',
-            'user_id': user.id,
             'level': 'info',
         },
     ]
@@ -190,16 +156,6 @@ def test_oauth_complete_cycle(  # noqa: PLR0915
             'level': 'info',
         },
         {
-            'request': f'GET {url}',
-            'user_agent': None,
-            'event': 'request_started',
-            'tenant': mock.ANY,
-            'request_id': mock.ANY,
-            'ip': '127.0.0.1',
-            'domain': test_domain.domain,
-            'level': 'info',
-        },
-        {
             'code': status.HTTP_200_OK,
             'request': f'GET {url}',
             'event': 'request_finished',
@@ -208,13 +164,6 @@ def test_oauth_complete_cycle(  # noqa: PLR0915
             'request_id': mock.ANY,
             'ip': '127.0.0.1',
             'domain': test_domain.domain,
-            'level': 'info',
-        },
-        {
-            'code': status.HTTP_200_OK,
-            'request': f'GET {url}',
-            'event': 'request_finished',
-            'user_id': user.id,
             'level': 'info',
         },
     ]
@@ -259,16 +208,6 @@ def test_oauth_complete_cycle(  # noqa: PLR0915
             'level': 'info',
         },
         {
-            'request': f'GET {url}?{urlencode(pkce_payload)}',
-            'user_agent': None,
-            'event': 'request_started',
-            'ip': '127.0.0.1',
-            'tenant': mock.ANY,
-            'domain': test_domain.domain,
-            'request_id': mock.ANY,
-            'level': 'info',
-        },
-        {
             'code': status.HTTP_302_FOUND,
             'request': f'GET {url}?{urlencode(pkce_payload)}',
             'event': 'request_finished',
@@ -277,13 +216,6 @@ def test_oauth_complete_cycle(  # noqa: PLR0915
             'user_id': user.id,
             'domain': test_domain.domain,
             'request_id': mock.ANY,
-            'level': 'info',
-        },
-        {
-            'code': status.HTTP_302_FOUND,
-            'request': f'GET {url}?{urlencode(pkce_payload)}',
-            'event': 'request_finished',
-            'user_id': user.id,
             'level': 'info',
         },
     ]
@@ -308,16 +240,6 @@ def test_oauth_complete_cycle(  # noqa: PLR0915
             'domain': test_domain.domain,
         },
         {
-            'request': f'GET /api/oauth/authorize/callback/?code={code}',
-            'user_agent': None,
-            'event': 'request_started',
-            'ip': '127.0.0.1',
-            'level': 'info',
-            'request_id': mock.ANY,
-            'tenant': mock.ANY,
-            'domain': test_domain.domain,
-        },
-        {
             'code': status.HTTP_200_OK,
             'event': 'request_finished',
             'ip': '127.0.0.1',
@@ -326,13 +248,6 @@ def test_oauth_complete_cycle(  # noqa: PLR0915
             'request_id': mock.ANY,
             'tenant': mock.ANY,
             'domain': test_domain.domain,
-            'user_id': user.id,
-        },
-        {
-            'code': status.HTTP_200_OK,
-            'event': 'request_finished',
-            'level': 'info',
-            'request': f'GET /api/oauth/authorize/callback/?code={code}',
             'user_id': user.id,
         },
     ]
@@ -360,7 +275,7 @@ def test_oauth_complete_cycle(  # noqa: PLR0915
     assert response.status_code == status.HTTP_200_OK
     assert authorization_payload == {
         'access_token': mock.ANY,
-        'expires_in': int(settings.OAUTH2_ACCESS_TOKEN_EXPIRY),
+        'expires_in': settings.OAUTH2_ACCESS_TOKEN_EXPIRY,
         'token_type': 'Bearer',
         'scope': ' '.join(settings.OAUTH2_SCOPES.keys()),
         'id_token': mock.ANY,
@@ -397,16 +312,6 @@ def test_oauth_complete_cycle(  # noqa: PLR0915
             'domain': test_domain.domain,
         },
         {
-            'event': 'request_started',
-            'ip': '127.0.0.1',
-            'level': 'info',
-            'request': f'POST {url}',
-            'request_id': mock.ANY,
-            'user_agent': None,
-            'tenant': mock.ANY,
-            'domain': test_domain.domain,
-        },
-        {
             'code': status.HTTP_200_OK,
             'event': 'request_finished',
             'ip': '127.0.0.1',
@@ -416,13 +321,6 @@ def test_oauth_complete_cycle(  # noqa: PLR0915
             'user_id': user.id,
             'tenant': mock.ANY,
             'domain': test_domain.domain,
-        },
-        {
-            'code': status.HTTP_200_OK,
-            'event': 'request_finished',
-            'level': 'info',
-            'user_id': user.id,
-            'request': f'POST {url}',
         },
     ]
     assert log.events == expected_logs
@@ -453,16 +351,6 @@ def test_oauth_complete_cycle(  # noqa: PLR0915
             'domain': test_domain.domain,
         },
         {
-            'event': 'request_started',
-            'ip': '127.0.0.1',
-            'level': 'info',
-            'request': f'GET {url}',
-            'request_id': mock.ANY,
-            'user_agent': None,
-            'tenant': mock.ANY,
-            'domain': test_domain.domain,
-        },
-        {
             'code': status.HTTP_200_OK,
             'event': 'request_finished',
             'ip': '127.0.0.1',
@@ -472,16 +360,11 @@ def test_oauth_complete_cycle(  # noqa: PLR0915
             'user_id': user.id,
             'tenant': mock.ANY,
             'domain': test_domain.domain,
-        },
-        {
-            'code': status.HTTP_200_OK,
-            'event': 'request_finished',
-            'level': 'info',
-            'request': f'GET {url}',
-            'user_id': user.id,
         },
     ]
     assert log.events == expected_logs
+
+    stale_refresh_token = client.cookies['refresh_token'].value
 
     # Generate a new access token via the refresh cycle. The `refresh_token` is
     # in the cookie so we don't need to include that anywhere in the request,
@@ -504,7 +387,7 @@ def test_oauth_complete_cycle(  # noqa: PLR0915
     assert response.status_code == status.HTTP_200_OK
     assert refresh_payload == {
         'access_token': mock.ANY,
-        'expires_in': int(settings.OAUTH2_ACCESS_TOKEN_EXPIRY),
+        'expires_in': settings.OAUTH2_ACCESS_TOKEN_EXPIRY,
         'token_type': 'Bearer',
         'scope': ' '.join(settings.OAUTH2_SCOPES.keys()),
         'id_token': mock.ANY,
@@ -524,6 +407,34 @@ def test_oauth_complete_cycle(  # noqa: PLR0915
             'domain': test_domain.domain,
         },
         {
+            'code': status.HTTP_200_OK,
+            'event': 'request_finished',
+            'ip': '127.0.0.1',
+            'level': 'info',
+            'request': f'POST {url}',
+            'request_id': mock.ANY,
+            'user_id': user.id,
+            'tenant': mock.ANY,
+            'domain': test_domain.domain,
+        },
+    ]
+    assert log.events == expected_logs
+
+    # A second tab that read the cookie before the rotation refreshes with the
+    # old token. Within the grace period that succeeds rather than failing.
+    client.cookies['refresh_token'] = stale_refresh_token
+    response = client.post(
+        url,
+        urlencode({'client_id': settings.OAUTH_CLIENT_ID, 'grant_type': 'refresh_token'}),
+        content_type='application/x-www-form-urlencoded',
+        headers={'Cache-Control': 'no-cache'},
+    )
+
+    assert response.status_code == status.HTTP_200_OK
+
+    expected_logs = [
+        *expected_logs,
+        {
             'event': 'request_started',
             'ip': '127.0.0.1',
             'level': 'info',
@@ -543,13 +454,6 @@ def test_oauth_complete_cycle(  # noqa: PLR0915
             'user_id': user.id,
             'tenant': mock.ANY,
             'domain': test_domain.domain,
-        },
-        {
-            'code': status.HTTP_200_OK,
-            'event': 'request_finished',
-            'level': 'info',
-            'request': f'POST {url}',
-            'user_id': user.id,
         },
     ]
     assert log.events == expected_logs
@@ -579,16 +483,6 @@ def test_oauth_complete_cycle(  # noqa: PLR0915
             'domain': test_domain.domain,
         },
         {
-            'event': 'request_started',
-            'ip': '127.0.0.1',
-            'level': 'info',
-            'request': f'GET {url}',
-            'request_id': mock.ANY,
-            'user_agent': None,
-            'tenant': mock.ANY,
-            'domain': test_domain.domain,
-        },
-        {
             'code': status.HTTP_200_OK,
             'event': 'request_finished',
             'ip': '127.0.0.1',
@@ -598,13 +492,6 @@ def test_oauth_complete_cycle(  # noqa: PLR0915
             'user_id': user.id,
             'tenant': mock.ANY,
             'domain': test_domain.domain,
-        },
-        {
-            'code': status.HTTP_200_OK,
-            'event': 'request_finished',
-            'level': 'info',
-            'request': f'GET {url}',
-            'user_id': user.id,
         },
     ]
     assert log.events == expected_logs
@@ -633,16 +520,6 @@ def test_oauth_complete_cycle(  # noqa: PLR0915
             'domain': test_domain.domain,
         },
         {
-            'event': 'request_started',
-            'ip': '127.0.0.1',
-            'level': 'info',
-            'request': f'GET {url}',
-            'request_id': mock.ANY,
-            'user_agent': None,
-            'tenant': mock.ANY,
-            'domain': test_domain.domain,
-        },
-        {
             'code': status.HTTP_401_UNAUTHORIZED,
             'event': 'request_finished',
             'ip': '127.0.0.1',
@@ -652,13 +529,6 @@ def test_oauth_complete_cycle(  # noqa: PLR0915
             'user_id': None,
             'tenant': mock.ANY,
             'domain': test_domain.domain,
-        },
-        {
-            'code': status.HTTP_401_UNAUTHORIZED,
-            'event': 'request_finished',
-            'level': 'warning',
-            'request': f'GET {url}',
-            'user_id': None,
         },
     ]
     assert log.events == expected_logs

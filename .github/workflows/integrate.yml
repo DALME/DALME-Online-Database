@@ -1,6 +1,11 @@
 name: Integrate
+# Every branch pushed here runs on its push. A PR only runs its own when it
+# comes from a fork, whose pushes never reach this repository; one from a branch
+# here would run twice.
 on:
   push:
+    branches:
+      - '**'
   pull_request:
     branches:
       - development.v2
@@ -10,40 +15,53 @@ on:
       - synchronize
       - ready_for_review
 
-permissions:
-  actions: read
-  artifact-metadata: write
-  checks: write
-  contents: write
-  id-token: write  # OIDC permission.
-  pull-requests: write
-
+# A newer push cancels the run it supersedes, except on development.v2, whose
+# runs are the ones that write the layer cache.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref != 'refs/heads/development.v2' }}
+
+permissions:
+  contents: read
 
 env:
   NAMESPACE: ida
-  ENVIRONMENT: ${{ github.ref_name == 'master' && 'production' || 'staging' }}
-  CI_TAG: dev
-  PYTHON: 3.11
-  SKIP_APP: |
-    eslint,prettier,tf-fmt,tf-hclfmt,tf-lint,tf-validate,tf-docs,tfsec,docs
-  SKIP_TF: |
-    ruff,ruff-format,eslint,prettier,docs
-  SKIP_UI: |
-    ruff,ruff-format,tf-fmt,tf-hclfmt,tf-lint,tf-validate,tf-docs,tfsec,docs
-  TF_PLUGIN_CACHE: .terraform.d/plugin-cache
-  TFLINT_PLUGIN_CACHE: .tflint.d/plugins
-  TF_ROOT: ./tf
-  TF_VERSION: 1.14
-  TG_VERSION: 0.93.11
+  # Each list is the complement of `.github/hook-jobs.yml`, which says which
+  # job each hook is for. The `hook-jobs` hook holds them to it.
+  SKIP_APP: docs,eslint,migrations,prettier,tf-docs,tf-format,tf-validate,tfsec
+  SKIP_TF: docs,eslint,migrations,prettier,ruff,ruff-format,uv-lock
+  SKIP_UI: docs,migrations,ruff,ruff-format,tf-docs,tf-format,tf-validate,tfsec,uv-lock
+  TAG: dev
 
+# Every job runs on every push. What a change did not touch costs little,
+# because its layers are cached, and a green commit is then one on which every
+# gate passed, against that day's service images.
 jobs:
+  # The one place later jobs ask whether this run writes the layer cache. Only a
+  # push to development.v2 does: what a branch writes is visible to that branch
+  # alone, yet counts against the repository's cache cap, where it would evict
+  # development.v2's layers.
+  metadata:
+    name: 'Metadata'
+    if: >
+      github.event_name == 'push' ||
+      (github.event.pull_request.head.repo.full_name != github.repository &&
+      github.event.pull_request.draft == false)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      cache-write: ${{ steps.cache.outputs.write }}
+    steps:
+      - id: cache
+        env:
+          WRITE: ${{ github.event_name == 'push' && github.ref == 'refs/heads/development.v2' }}
+        run: echo "write=$WRITE" >> "$GITHUB_OUTPUT"
+
   integrate_app:
     name: 'Integrate App'
-    if: github.event.pull_request.draft == false
+    needs: metadata
     runs-on: ubuntu-latest
+    timeout-minutes: 30
 
     services:
       postgres:
@@ -52,11 +70,12 @@ jobs:
           POSTGRES_DB: ida
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
+          POSTGRES_INITDB_ARGS: --no-sync
         options: >-
-          --health-cmd="pg_isready -d ida -U postgres"
-          --health-interval=10s
-          --health-timeout=10s
-          --health-retries=10
+          --health-cmd "pg_isready -d ida -U postgres"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
         ports:
           - 5432:5432
 
@@ -67,13 +86,13 @@ jobs:
           MYSQL_USER: dalme
           MYSQL_PASSWORD: dalme
           MYSQL_ROOT_PASSWORD: root
+        options: >-
+          --health-cmd "mysqladmin ping -h 127.0.0.1 -u dalme --password=dalme --ssl-mode=DISABLED"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
         ports:
           - 3306:3306
-        options: >-
-          --health-cmd="mysqladmin ping -h 127.0.0.1 -u dalme --password=dalme --ssl-mode=DISABLED"
-          --health-interval=10s
-          --health-timeout=5s
-          --health-retries=3
 
       elasticsearch:
         image: elasticsearch:7.8.0
@@ -82,464 +101,180 @@ jobs:
           bootstrap.memory_lock: true
           discovery.type: single-node
           xpack.security.enabled: false
+        options: >-
+          --health-cmd "curl -fs http://localhost:9200/_cluster/health"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
         ports:
           - 9200:9200
-        options: >-
-          --health-cmd="curl http://elasticsearch:9200/_cluster/health"
-          --health-interval=10s
-          --health-timeout=5s
-          --health-retries=10
+
+    # The service connections, for every step that runs the built image with
+    # `--network host`. The image carries no connection of its own.
+    env:
+      DAM_DB_HOST: 127.0.0.1
+      DAM_DB_NAME: resourcespace
+      DAM_DB_PASSWORD: dalme
+      DAM_DB_PORT: 3306
+      DAM_DB_USER: dalme
+      ELASTICSEARCH_ENDPOINT: 127.0.0.1:9200
+      POSTGRES_DB: ida
+      POSTGRES_HOST: 127.0.0.1
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_PORT: 5432
+      POSTGRES_USER: postgres
+
     steps:
-      - name: Wait for PostgreSQL to be ready
-        run: |
-          for i in {1..30}; do
-              pg_isready -h localhost -p 5432 -U postgres && exit 0
-              echo "Waiting for PostgreSQL..."
-              sleep 4  # Retain 4-second intervals
-          done
-          echo "PostgreSQL failed to start in time" >&2
-          exit 1
+      - uses: actions/checkout@v7
 
-      - name: Wait for MySQL to be ready
-        run: |
-          for i in {1..30}; do
-              mysqladmin ping -h 127.0.0.1 -u dalme --password=dalme --ssl-mode=DISABLED && exit 0
-              echo "Waiting for MySQL..."
-              sleep 4
-          done
-          echo "MySQL failed to start in time" >&2
-          exit 1
-
-      - uses: actions/checkout@v4
-
-      - uses: docker/setup-buildx-action@v3
-
-      - uses: actions/setup-python@v4
+      - uses: ./.github/actions/build-image
         with:
-          python-version: ${{ env.PYTHON }}
-
-      - uses: docker/build-push-action@v5
-        with:
-          context: .
-          file: config/docker/Dockerfile.app
-          build-args: |
-            BUILD=${{ github.sha }}
-          load: false
-          push: false
-          cache-from: |
-            type=gha,scope=app.base
-          cache-to: |
-            type=gha,scope=app.base,mode=max
-          target: base
-
-      - uses: docker/build-push-action@v5
-        with:
-          context: .
-          file: config/docker/Dockerfile.app
-          load: false
-          push: false
-          cache-from: |
-            type=gha,scope=app.dev-reqs
-            type=gha,scope=app.base
-          cache-to: |
-            type=gha,scope=app.dev-reqs,mode=max
-          target: dev-reqs
-
-      - uses: docker/build-push-action@v5
-        with:
-          context: .
-          file: config/docker/Dockerfile.app
-          load: false
-          push: false
-          cache-from: |
-            type=gha,scope=app.install-dev
-            type=gha,scope=app.dev-reqs
-            type=gha,scope=app.base
-          cache-to: |
-            type=gha,scope=app.install-dev,mode=max
-          target: install-dev
-
-      - uses: docker/build-push-action@v5
-        with:
-          context: .
-          file: config/docker/Dockerfile.app
-          build-args: |
-            DAM_DB_NAME=resourcespace
-            DAM_DB_USER=dalme
-            DAM_DB_PASSWORD=dalme
-            DAM_DB_HOST=172.17.0.1
-            'DAM_DB_PORT=${{ job.services.mysql.ports[3306] }}'
-            POSTGRES_DB=ida
-            POSTGRES_USER=postgres
-            POSTGRES_PASSWORD=postgres
-            POSTGRES_HOST=172.17.0.1
-            'POSTGRES_PORT=${{ job.services.postgres.ports[5432] }}'
-            'ELASTICSEARCH_ENDPOINT=172.17.0.1:${{ job.services.elasticsearch.ports[9200] }}'
-          load: true
-          push: false
-          cache-from: |
-            type=gha,scope=app.ci
-            type=gha,scope=app.install-dev
-            type=gha,scope=app.dev-reqs
-            type=gha,scope=app.base
-          cache-to: |
-            type=gha,scope=app.ci,mode=max
+          image: app
           target: ci
-          tags: ${{ env.NAMESPACE }}.app:${{ env.CI_TAG }}
+          load: true
+          tags: ${{ env.NAMESPACE }}.app:${{ env.TAG }}
+          cache-write: ${{ needs.metadata.outputs.cache-write }}
 
-      - uses: pre-commit/action@v3.0.1
+      - uses: j178/prek-action@7b101f8338a08d2bd6fdb3625e4e7692428763a3 # v3.1.1
+        with:
+          prek-version: '0.5.11'
         env:
           SKIP: ${{ env.SKIP_APP }}
 
-      - id: test
-        name: Test
-        uses: mathiasvr/command-output@v2.0.0
-        env:
-          TRAP: >
-            trap 'echo "exit-code=$?" >> "$GITHUB_OUTPUT"' EXIT
-          TEST: >
-            docker run
-            -e ENV=ci
-            -e DJANGO_CONFIGURATION='CI'
-            -v /tmp:/tmp
-            --rm ${{ env.NAMESPACE }}.app:${{ env.CI_TAG }}
-            pytest
-            --cov=.
-            --cov-report=term-missing:skip-covered
-            --hypothesis-show-statistics
-            --junitxml=/tmp/pytest.xml
-            | tee /tmp/pytest-coverage.txt
-        with:
-          run: |
-            ${{ env.TRAP }}
-            ${{ env.TEST }}
+      - name: Services
+        run: env | grep -E '^(DAM_DB|ELASTICSEARCH|POSTGRES)_' > "$RUNNER_TEMP/services.env"
 
-      - uses: MishaKav/pytest-coverage-comment@v1.7.1
-        with:
-          coverage-path-prefix: app/
-          junitxml-path: /tmp/pytest.xml
-          pytest-coverage-path: /tmp/pytest-coverage.txt
-
-  integrate_ui:
-    name: 'Integrate UI'
-    if: github.event.pull_request.draft == false
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-python@v4
-        with:
-          python-version: ${{ env.PYTHON }}
-
-      - uses: docker/setup-buildx-action@v3
-
-      - uses: docker/build-push-action@v5
-        with:
-          context: .
-          file: config/docker/Dockerfile.ui
-          load: false
-          push: false
-          cache-from: |
-            type=gha,scope=ui.base
-          cache-to: |
-            type=gha,scope=ui.base,mode=max
-          target: base
-
-      - uses: docker/build-push-action@v5
-        with:
-          context: .
-          file: config/docker/Dockerfile.ui
-          load: false
-          push: false
-          cache-from: |
-            type=gha,scope=ui.reqs
-            type=gha,scope=ui.base
-          cache-to: |
-            type=gha,scope=ui.reqs,mode=max
-          target: reqs
-
-      - uses: docker/build-push-action@v5
-        with:
-          context: .
-          file: config/docker/Dockerfile.ui
-          load: true
-          push: false
-          cache-from: |
-            type=gha,scope=ui.ci
-            type=gha,scope=ui.reqs
-            type=gha,scope=ui.base
-          cache-to: |
-            type=gha,scope=ui.ci,mode=max
-          target: ci
-          tags: ${{ env.NAMESPACE }}.ui:${{ env.CI_TAG }}
-
-      - uses: pre-commit/action@v3.0.1
-        env:
-          SKIP: ${{ env.SKIP_UI }}
+      # The `migrations` hook, run against the built image and the service
+      # databases rather than through compose, which would start its own. It
+      # skips the system checks: Wagtail's build admin forms over tenanted
+      # managers, and a tenant only exists inside a request, so under the CI
+      # configuration they raise rather than fall back to the unscoped query.
+      - name: Migrations
+        run: >
+          docker run --rm --network host
+          --env-file "$RUNNER_TEMP/services.env"
+          ${{ env.NAMESPACE }}.app:${{ env.TAG }}
+          python manage.py makemigrations --check --dry-run --skip-checks
 
       - name: Test
         run: >
-          docker run --rm ${{ env.NAMESPACE }}.ui:${{ env.CI_TAG }}
-          yarn test:unit:ci
+          docker run --rm --network host
+          --env-file "$RUNNER_TEMP/services.env"
+          ${{ env.NAMESPACE }}.app:${{ env.TAG }}
+          pytest
+          --cov=.
+          --cov-report=term-missing:skip-covered
+          --hypothesis-show-statistics
+          | tee /tmp/pytest-coverage.txt
+
+      # The summary, not a PR comment: branches here run on push, which has no
+      # PR to comment on, and a fork's PR gets a read-only token.
+      - name: Coverage
+        if: always()
+        run: cat /tmp/pytest-coverage.txt >> "$GITHUB_STEP_SUMMARY"
 
   integrate_docs:
     name: 'Integrate Docs'
-    if: github.event.pull_request.draft == false
+    needs: metadata
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-python@v4
+      - uses: ./.github/actions/build-image
         with:
-          python-version: ${{ env.PYTHON }}
-
-      - uses: docker/setup-buildx-action@v3
-
-      - uses: docker/build-push-action@v5
-        with:
-          context: .
-          file: config/docker/Dockerfile.docs
-          load: false
-          push: false
-          cache-from: |
-            type=gha,scope=docs.base
-          cache-to: |
-            type=gha,scope=docs.base,mode=max
-          target: base
-
-      - uses: docker/build-push-action@v5
-        with:
-          context: .
-          file: config/docker/Dockerfile.docs
-          load: false
-          push: false
-          cache-from: |
-            type=gha,scope=docs.reqs
-            type=gha,scope=docs.base
-          cache-to: |
-            type=gha,scope=docs.reqs,mode=max
-          target: reqs
-
-      - uses: docker/build-push-action@v5
-        with:
-          context: .
-          file: config/docker/Dockerfile.docs
-          load: false
-          push: false
-          cache-from: |
-            type=gha,scope=docs.install
-            type=gha,scope=docs.reqs
-            type=gha,scope=docs.base
-          cache-to: |
-            type=gha,scope=docs.install,mode=max
-          target: install
-
-      - uses: docker/build-push-action@v5
-        with:
-          context: .
-          file: config/docker/Dockerfile.docs
-          load: false
-          push: false
-          cache-from: |
-            type=gha,scope=docs.render
-            type=gha,scope=docs.install
-            type=gha,scope=docs.reqs
-            type=gha,scope=docs.base
+          image: docs
           target: render
+          cache-write: ${{ needs.metadata.outputs.cache-write }}
 
   integrate_terraform:
     name: 'Integrate Terraform'
-    if: github.event.pull_request.draft == false
+    needs: metadata
     runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      TF_PLUGIN_CACHE: .terraform.d/plugin-cache
+      TFLINT_PLUGIN_CACHE: .tflint.d/plugins
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - id: create-caches
-        run: |
-          mkdir -p ~/${{ env.TF_PLUGIN_CACHE }}
-          mkdir -p ~/${{ env.TFLINT_PLUGIN_CACHE }}
+      - run: mkdir -p ~/"$TF_PLUGIN_CACHE" ~/"$TFLINT_PLUGIN_CACHE"
 
-      - uses: actions/cache@v5
+      - uses: actions/cache@v6
         with:
           path: ~/${{ env.TF_PLUGIN_CACHE }}
           key: ${{ runner.os }}-tf-plugin-cache-${{ hashFiles('**/.terraform.lock.hcl') }}
           restore-keys: |
             ${{ runner.os }}-tf-plugin-cache-
 
-      - uses: actions/cache@v5
+      - uses: actions/cache@v6
         with:
           path: ~/${{ env.TFLINT_PLUGIN_CACHE }}
           key: ${{ runner.os }}-tflint-plugin-cache-${{ hashFiles('**/.tflint.hcl') }}
           restore-keys: |
             ${{ runner.os }}-tflint-plugin-cache-
 
-      - uses: actions/setup-python@v4
+      - uses: ./.github/actions/build-image
         with:
-          python-version: ${{ env.PYTHON }}
-
-      - uses: docker/setup-buildx-action@v3
-
-      - uses: docker/build-push-action@v5
-        with:
-          context: .
-          file: config/docker/Dockerfile.deploy
-          load: false
-          push: false
-          cache-from: |
-            type=gha,scope=terraform.base
-          cache-to: |
-            type=gha,scope=terraform.base,mode=max
-          target: base
-
-      - uses: docker/build-push-action@v5
-        with:
-          context: .
-          file: config/docker/Dockerfile.deploy
-          load: false
-          push: false
-          cache-from: |
-            type=gha,scope=terraform.iamlive
-            type=gha,scope=terraform.base
-          cache-to: |
-            type=gha,scope=terraform.iamlive,mode=max
-          target: iamlive
-
-      - uses: docker/build-push-action@v5
-        with:
-          context: .
-          file: config/docker/Dockerfile.deploy
-          load: false
-          push: false
-          cache-from: |
-            type=gha,scope=terraform.terragrunt
-            type=gha,scope=terraform.iamlive
-            type=gha,scope=terraform.base
-          cache-to: |
-            type=gha,scope=terraform.terragrunt,mode=max
-          target: terragrunt
-
-      - uses: docker/build-push-action@v5
-        with:
-          context: .
-          file: config/docker/Dockerfile.deploy
-          load: false
-          push: false
-          cache-from: |
-            type=gha,scope=terraform.tfdocs
-            type=gha,scope=terraform.terragrunt
-            type=gha,scope=terraform.iamlive
-            type=gha,scope=terraform.base
-          cache-to: |
-            type=gha,scope=terraform.tfdocs,mode=max
-          target: tfdocs
-
-      - uses: docker/build-push-action@v5
-        with:
-          context: .
-          file: config/docker/Dockerfile.deploy
-          load: false
-          push: false
-          cache-from: |
-            type=gha,scope=terraform.tfupdate
-            type=gha,scope=terraform.tfdocs
-            type=gha,scope=terraform.terragrunt
-            type=gha,scope=terraform.iamlive
-            type=gha,scope=terraform.base
-          cache-to: |
-            type=gha,scope=terraform.tfupdate,mode=max
-          target: tfupdate
-
-      - uses: docker/build-push-action@v5
-        with:
-          context: .
-          file: config/docker/Dockerfile.deploy
-          load: true
-          push: false
-          cache-from: |
-            type=gha,scope=terraform.tf
-            type=gha,scope=terraform.tfupdate
-            type=gha,scope=terraform.tfdocs
-            type=gha,scope=terraform.terragrunt
-            type=gha,scope=terraform.iamlive
-            type=gha,scope=terraform.base
-          cache-to: |
-            type=gha,scope=terraform.tf,mode=max
+          image: deploy
           target: tf
-          tags: ${{ env.NAMESPACE }}.deploy
+          load: true
+          tags: ${{ env.NAMESPACE }}.deploy:${{ env.TAG }}
+          cache-write: ${{ needs.metadata.outputs.cache-write }}
 
-      - uses: pre-commit/action@v3.0.0
+      - uses: j178/prek-action@7b101f8338a08d2bd6fdb3625e4e7692428763a3 # v3.1.1
+        with:
+          prek-version: '0.5.11'
         env:
           SKIP: ${{ env.SKIP_TF }}
           IN_CI: 1
 
-      # Necessary for the runner to have permissions to remove certain cached
-      # files created by the container in the course of the run.
-      - id: chown-globbed
+      # The container writes into the checkout as root, and the runner cannot
+      # clean up after the job unless it owns those files again.
+      - if: always()
+        run: sudo chown -R "$USER:$USER" tf/environments
+
+  integrate_ui:
+    name: 'Integrate UI'
+    needs: metadata
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: ./.github/actions/build-image
+        with:
+          image: ui
+          target: ci
+          load: true
+          tags: ${{ env.NAMESPACE }}.ui:${{ env.TAG }}
+          cache-write: ${{ needs.metadata.outputs.cache-write }}
+
+      - uses: j178/prek-action@7b101f8338a08d2bd6fdb3625e4e7692428763a3 # v3.1.1
+        with:
+          prek-version: '0.5.11'
+        env:
+          SKIP: ${{ env.SKIP_UI }}
+
+      - name: Test
         run: >
-          sudo chown -R $USER:$USER
-          ${{ env.TF_ROOT }}/environments/${{ env.ENVIRONMENT }}
+          docker run --rm ${{ env.NAMESPACE }}.ui:${{ env.TAG }}
+          yarn test:unit:ci
 
-  # If you've setup the github app integration for infracost on your
-  # organization then there's no need to run this job as well, so adjust
-  # the repository owner check below to suit your needs (we can't use an
-  # env value in an if statement unfortunately to make this clearer). See:
-  # https://www.infracost.io/docs/integrations/github_app/
-  # infracost:
-  #   name: 'Infracost'
-  #   if: >
-  #     github.repository_owner != 'ocp' &&
-  #     github.event_name == 'pull_request' &&
-  #     github.event.pull_request.draft == false
-  #   runs-on: ubuntu-latest
-  #   needs: integrate_terraform
-  #   permissions:
-  #     contents: read
-  #     pull-requests: write
-  #   steps:
-  #     - uses: actions/checkout@v4
-  #       with:
-  #         ref: '${{ github.event.pull_request.base.ref }}'
-
-  #     # If you use private modules, add an environment variable or secret
-  #     # called GIT_SSH_KEY with your private key, so Infracost can access
-  #     # private repositories.
-  #     # - name: add GIT_SSH_KEY
-  #     #   run: |
-  #     #     ssh-agent -a /tmp/ssh_agent.sock
-  #     #     mkdir -p ~/.ssh
-  #     #     echo '${{ secrets.GIT_SSH_KEY }}' | tr -d '\r' | ssh-add -
-  #     #     ssh-keyscan github.com >> ~/.ssh/known_hosts
-
-  #     - uses: infracost/actions/setup@v2
-  #       with:
-  #         api-key: ${{ secrets.INFRACOST_API_KEY }}
-
-  #     - run: >
-  #         infracost breakdown
-  #         --path=${{ env.TF_ROOT }}
-  #         --format=json
-  #         --out-file=/tmp/infracost-base.json
-
-  #     - uses: actions/checkout@v4
-
-  #     - run: >
-  #         infracost diff
-  #         --path=${{ env.TF_ROOT }}
-  #         --format=json
-  #         --compare-to=/tmp/infracost-base.json
-  #         --out-file=/tmp/infracost.json
-
-  #     # Posts a comment to the PR using the 'update' behavior.
-  #     # This creates a single comment and updates it. The 'quietest' option.
-  #     # The other valid behaviors are:
-  #     #   delete-and-new - Delete previous comments and create a new one.
-  #     #   hide-and-new - Minimize previous comments and create a new one.
-  #     #   new - Create a new cost estimate comment on every push.
-  #     # See https://www.infracost.io/docs/features/cli_commands/#comment-on-pull-requests for other options.
-  #     - run: >
-  #         infracost comment github
-  #         --path=/tmp/infracost.json
-  #         --repo=$GITHUB_REPOSITORY
-  #         --github-token=${{ github.token }}
-  #         --pull-request=${{ github.event.pull_request.number }}
-  #         --behavior=hide-and-new
+  # The single required check: green only if every job passed on this commit.
+  # It is skipped with the rest when a PR's run is left to its branch's push.
+  all_green:
+    name: 'All green'
+    if: always() && needs.metadata.result != 'skipped'
+    needs:
+      - metadata
+      - integrate_app
+      - integrate_docs
+      - integrate_terraform
+      - integrate_ui
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: re-actors/alls-green@b5b5b37504aa4183270bd3d855c52a67f212be35 # v1.3.0
+        with:
+          jobs: ${{ toJSON(needs) }}
