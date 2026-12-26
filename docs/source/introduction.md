@@ -8,39 +8,38 @@ The `Makefile` system provides an interface for all development functionality.
 
 You can get `make` help at any time with:
 
-```
-$ make
+```bash
+make
 # Which is an alias for...
-$ make help
+make help
 ```
 
-### `.env`
+### API keys
 
-We still need to utilize a `.env` file for some RDS/DAM credentials
-but we are working to eliminate that need completely in the local
-environment. If you do still need it ask for it and add those values
-to a file located at `config/env.web.dev` (which is `.gitignored` so
-you'll have to create it yourself). This file will be picked up and
-used by the development Docker image.
+The development database needs no credentials of yours: `docker-compose.yml`
+sets them. The keys for the services outside it (the DAM's API, Zotero and
+Plausible) come from `config/env.web.dev`, which is gitignored. Ask a maintainer
+for its contents and create the file before you start the stack, because compose
+mounts it into the app container.
 
 ### Initialization
 
 To initialize the developer environment for the first time, invoke the
 following.
 
-```
-$ make init
-$ make db.migrate
-$ make web.manage args='ensure_tenants'
-$ make web.manage args='ensure_oauth'
-$ make web.manage args='createsuperuser'
+```bash
+make init
+make db.migrate
+make app.manage args="ensure_tenants"
+make app.manage args="ensure_oauth"
+make app.manage args="create_superuser"
 ```
 
 Once everything is built you can come back and start the environment
 at anytime with:
 
-```
-$ make dev
+```bash
+make dev
 ```
 
 This command will also tail the Docker logs in the terminal for your
