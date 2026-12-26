@@ -31,8 +31,8 @@ from django_q.tasks import async_task
 from django.core.management import call_command
 
 
-def get_script_menu():
-    script_register = [
+def get_script_register():
+    return [
         {
             "name": "session_info",
             "description": "Outputs the contents of the current session.",
@@ -74,8 +74,11 @@ def get_script_menu():
             "type": "info",
         },
     ]
+
+
+def get_script_menu():
     _output = ""
-    for item in script_register:
+    for item in get_script_register():
         _output += get_script_menu_item(**item)
     return [_output]
 

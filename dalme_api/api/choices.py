@@ -1,9 +1,9 @@
 import json
 import os
+from django.apps import apps
 from rest_framework import viewsets
 from rest_framework.response import Response
 from dalme_api.access_policies import ChoicesAccessPolicy
-from dalme_app.models import *
 
 
 class Choices(viewsets.ViewSet):
@@ -24,7 +24,8 @@ class Choices(viewsets.ViewSet):
                     status = 201
                 elif type == 'model':
                     para = field.split('.')
-                    result = [{'name': label, 'id': value} for value, label in eval('{}._meta.get_field("{}").choices'.format(para[0], para[1]))]
+                    choices = apps.get_model('dalme_app', para[0])._meta.get_field(para[1]).choices
+                    result = [{'name': label, 'id': value} for value, label in choices]
                     status = 201
             except Exception as e:
                 result = {'error': 'The following error occured while trying to fetch the data: ' + str(e)}

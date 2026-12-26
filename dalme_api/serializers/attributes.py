@@ -1,4 +1,5 @@
 from dalme_app.models import * # NOQA
+from django.apps import apps
 from rest_framework import serializers
 import json
 from django.core.exceptions import ObjectDoesNotExist
@@ -15,9 +16,8 @@ class AttributeSerializer(serializers.ModelSerializer):
     def to_representation(self, instance):
         label = instance.attribute_type.short_name
         if instance.attribute_type.data_type in ['FK-UUID', 'FK-INT']:
-            _id = '"{}"'.format(instance.value_JSON['id']) if instance.attribute_type.data_type == 'FK-UUID' else instance.value_JSON['id']
             try:
-                object = eval('{}.objects.get(pk={})'.format(instance.value_JSON['class'], _id))
+                object = apps.get_model('dalme_app', instance.value_JSON['class']).objects.get(pk=instance.value_JSON['id'])
                 return {label: {
                         'name': object.name,
                         'url': object.get_url(),

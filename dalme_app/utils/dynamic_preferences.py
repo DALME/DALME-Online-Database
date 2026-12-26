@@ -1,3 +1,4 @@
+import ast
 import json
 from django import forms
 from dynamic_preferences.types import BasePreferenceType
@@ -11,9 +12,9 @@ class JSONPreferenceSerializer(BaseSerializer):
     def to_db(cls, value, **kwargs):
         try:
             if type(value) not in [dict, list] and value is not None and value != '':
-                value = eval(value)
+                value = ast.literal_eval(value)
             return json.dumps(value)
-        except ValueError:
+        except (SyntaxError, ValueError):
             raise cls.exception("JSON incorrectly formatted.")
 
     @classmethod

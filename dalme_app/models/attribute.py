@@ -1,3 +1,4 @@
+from django.apps import apps
 from django.contrib.contenttypes.fields import GenericForeignKey
 from django.contrib.contenttypes.models import ContentType
 from django.db import models
@@ -6,9 +7,6 @@ from dalme_app.models._templates import dalmeUuid, dalmeIntid
 import django.db.models.options as options
 from django.utils.dateparse import parse_date
 import calendar
-# model imports for eval()
-from dalme_app.models.reference import CountryReference, LanguageReference, LibraryReference, LocaleReference # noqa
-from dalme_app.models.rights_policy import RightsPolicy # noqa
 
 options.DEFAULT_NAMES = options.DEFAULT_NAMES + ('in_db',)
 
@@ -60,16 +58,13 @@ class Attribute(dalmeUuid):
         if self.attribute_type.data_type == 'TXT' and self.value_TXT is not None:
             self.value_STR = self.value_TXT[0:254] if len(self.value_TXT) > 255 else self.value_TXT
         if self.attribute_type.data_type in ['FK-UUID', 'FK-INT'] and self.value_JSON is not None:
-            _id = '"{}"'.format(self.value_JSON['id']) if self.attribute_type.data_type == 'FK-UUID' else self.value_JSON['id']
-            self.value_STR = str(eval('{}.objects.get(pk={})'.format(self.value_JSON['class'], _id)))
+            self.value_STR = str(apps.get_model('dalme_app', self.value_JSON['class']).objects.get(pk=self.value_JSON['id']))
         super().save(*args, **kwargs)
 
     def get_dalme_object(self):
         if self.attribute_type.data_type == 'FK-UUID' or self.attribute_type.data_type == 'FK-INT':
             val_data = json.loads(self.value_STR)
-            obj_id = '"{}"'.format(val_data['id']) if self.attribute_type.data_type == 'FK-UUID' else val_data['id']
-            object = eval('{}.objects.get(pk={})'.format(val_data['class'], obj_id))
-            return object
+            return apps.get_model('dalme_app', val_data['class']).objects.get(pk=val_data['id'])
 
 
 class Attribute_type(dalmeIntid):

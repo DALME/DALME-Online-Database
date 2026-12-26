@@ -8,15 +8,19 @@ import numpy as np
 class Datasets(viewsets.GenericViewSet):
     """ API endpoint for generating and retrieving DALME datasets """
     permission_classes = (PublicAccessPolicy,)
+    datasets = ('explore_map',)
 
     def retrieve(self, request, pk=None, format=None):
-        if pk:
+        if pk in self.datasets:
             try:
-                result = eval(f'self.{pk}()')
+                result = getattr(self, pk)()
                 status = 201
             except Exception as e:
                 result = {'error': 'The following error occured while trying to get the dataset: ' + str(e)}
                 status = 400
+        elif pk:
+            result = {'error': 'There is no dataset with that id.'}
+            status = 400
         else:
             result = {'error': 'There was no dataset id in the request.'}
             status = 400
