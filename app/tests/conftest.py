@@ -1,19 +1,24 @@
 """Configure pytest for the tests module."""
 
+import contextlib
+import importlib
 import uuid
 
 import pytest
-from django_tenants.utils import schema_context
+from django_tenants.utils import schema_context, tenant_context
 from rest_framework.test import APIRequestFactory
 
 from django.conf import settings
+from django.core.cache import cache
 from django.core.management import call_command
 from django.db import connections
 
 from app.settings import TenantTypes
+from tenants.middleware.tenant_context_middleware import _tenant
 from tenants.models import Domain, Tenant
 
 from tests.factories import ResourceFactory
+from tests.factories.fakers import fake
 
 
 def pytest_collection_modifyitems(items):
@@ -94,6 +99,72 @@ def public_tenant():
 
 
 @pytest.fixture
+def other_tenant(db):  # noqa: ARG001
+    """Inject a second project tenant, distinct from `test_tenant`."""
+    return Tenant.objects.get(schema_name='pharmacopeias')
+
+
+@pytest.fixture(scope='session', autouse=True)
+def url_configurations(django_db_setup, django_db_blocker):  # noqa: ARG001
+    """Import both URL configurations once, before any test runs.
+
+    Their filtersets build tenanted querysets when the classes are defined, so
+    the first import needs the database and a bound tenant (#75). Importing
+    them here means no test depends on being the first to do it.
+
+    """
+    with django_db_blocker.unblock():
+        tenant = Domain.objects.filter(tenant__tenant_type=TenantTypes.PROJECT).first().tenant
+        token = _tenant.set(tenant)
+        try:
+            importlib.import_module('app.urls.urls')
+            importlib.import_module('app.urls.urls_tenant')
+        finally:
+            _tenant.reset(token)
+
+
+@pytest.fixture(autouse=True)
+def empty_cache():
+    """Leave the cache empty after every test.
+
+    A rolled-back transaction cannot undo a cache entry, and Wagtail caches
+    site root paths process-wide, so a site one test creates would otherwise
+    outlive it and break a later test that looks it up.
+
+    """
+    yield
+    cache.clear()
+
+
+@pytest.fixture
+def as_tenant():
+    """Inject a context manager that runs as a tenant, as a request does.
+
+    It binds the tenant's schema and the current tenant together, and restores
+    both on exit.
+
+    """
+
+    @contextlib.contextmanager
+    def bind(tenant):
+        with tenant_context(tenant):
+            token = _tenant.set(tenant)
+            try:
+                yield tenant
+            finally:
+                _tenant.reset(token)
+
+    return bind
+
+
+@pytest.fixture
+def current_tenant(as_tenant, test_tenant):
+    """Bind the test tenant for the whole test."""
+    with as_tenant(test_tenant):
+        yield test_tenant
+
+
+@pytest.fixture
 def arf():
     """Inject an instance of the DRF APIRequestFactory."""
     return APIRequestFactory()
@@ -101,20 +172,20 @@ def arf():
 
 @pytest.fixture
 def test_username():
-    """Inject a test username."""
-    return 'hari.seldon'
+    """Inject a generated username."""
+    return fake.user_name()
 
 
 @pytest.fixture
 def test_email():
-    """Inject a test email address."""
-    return 'hari.seldon@streeling.edu'
+    """Inject a generated email address."""
+    return fake.email()
 
 
 @pytest.fixture
 def test_password():
-    """Inject a test password."""
-    return 'password123'
+    """Inject a generated password."""
+    return fake.password(length=16)
 
 
 @pytest.fixture

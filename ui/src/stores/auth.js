@@ -166,6 +166,17 @@ const redirect500 = () => {
   $router.push({ name: "HTTP 500" });
 };
 
+const forgetSession = [
+  "logoutReset",
+  assign({
+    clientId: () => null,
+    error: () => null,
+    idToken: () => null,
+    scope: () => null,
+    user: () => null,
+  }),
+];
+
 // Define machines
 
 // PKCE/OIDC authentication flow machine.
@@ -317,20 +328,13 @@ const authFlow = {
         input: ({ context }) => ({ idToken: context.idToken }),
         onDone: {
           target: "#no.reauthenticate",
-          actions: [
-            "logoutReset",
-            assign({
-              clientId: () => null,
-              error: () => null,
-              idToken: () => null,
-              scope: () => null,
-              user: () => null,
-            }),
-          ],
+          actions: forgetSession,
         },
+        // Renewal has already failed, so the session is gone whatever the
+        // server answers: a refused logout still signs the editor out here.
         onError: {
-          target: "authorized",
-          actions: assign({ error: ({ event }) => event.error.message }),
+          target: "#no.reauthenticate",
+          actions: forgetSession,
         },
       },
     },
@@ -340,16 +344,7 @@ const authFlow = {
         input: ({ context }) => ({ idToken: context.idToken }),
         onDone: {
           target: "#no.authenticate",
-          actions: [
-            "logoutReset",
-            assign({
-              clientId: () => null,
-              error: () => null,
-              idToken: () => null,
-              scope: () => null,
-              user: () => null,
-            }),
-          ],
+          actions: forgetSession,
         },
         onError: {
           target: "authorized",

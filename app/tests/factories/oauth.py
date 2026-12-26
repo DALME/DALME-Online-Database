@@ -3,8 +3,20 @@
 import factory
 from factory import fuzzy
 
-from oauth.models import GroupProperties
+from oauth.models import Application, GroupProperties
 from tenants.models import Tenant
+
+
+class ApplicationFactory(factory.django.DjangoModelFactory):
+    """Generate OAuth application fixtures."""
+
+    class Meta:
+        model = 'oauth.Application'
+
+    name = factory.Faker('company')
+    client_type = Application.CLIENT_CONFIDENTIAL
+    authorization_grant_type = Application.GRANT_AUTHORIZATION_CODE
+    redirect_uris = factory.Faker('url')
 
 
 class UserFactory(factory.django.DjangoModelFactory):

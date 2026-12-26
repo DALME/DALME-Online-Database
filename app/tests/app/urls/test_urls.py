@@ -1,7 +1,5 @@
 """Tests for the non-tenant-specific URL patterns in the app."""
 
-from unittest import mock
-
 import pytest
 
 from django.urls import resolve
@@ -16,9 +14,8 @@ from django.urls import resolve
 )
 @pytest.mark.urls('app.urls.urls')
 @pytest.mark.django_db
-@mock.patch('app.abstract.custom_manager.get_current_tenant')
-def test_urlpatterns_resolve_known_paths(mock_get_current_tenant, path, namespace, view_name, test_domain):
-    mock_get_current_tenant.return_value = test_domain.tenant
+@pytest.mark.usefixtures('current_tenant')
+def test_urlpatterns_resolve_known_paths(path, namespace, view_name):
     # This will raise Resolver404 if not found
     resolver = resolve(path)
     if namespace:
@@ -29,18 +26,16 @@ def test_urlpatterns_resolve_known_paths(mock_get_current_tenant, path, namespac
 
 @pytest.mark.urls('app.urls.urls')
 @pytest.mark.django_db
-@mock.patch('app.abstract.custom_manager.get_current_tenant')
-def test_home_url_resolves(mock_get_current_tenant, test_domain):
-    mock_get_current_tenant.return_value = test_domain.tenant
+@pytest.mark.usefixtures('current_tenant')
+def test_home_url_resolves():
     resolver = resolve('/')
     assert resolver.func.view_class.__name__ == 'TemplateView'
 
 
 @pytest.mark.urls('app.urls.urls_tenant')
 @pytest.mark.django_db
-@mock.patch('app.abstract.custom_manager.get_current_tenant')
-def test_web_urls_included(mock_get_current_tenant, test_domain):
-    mock_get_current_tenant.return_value = test_domain.tenant
+@pytest.mark.usefixtures('current_tenant')
+def test_web_urls_included():
     # web_urls are included via unpacking
     # Just check that at least one of their patterns is present in urlpatterns
     from app.urls import urls_tenant
@@ -57,9 +52,8 @@ def test_web_urls_included(mock_get_current_tenant, test_domain):
 
 @pytest.mark.urls('app.urls.urls_tenant')
 @pytest.mark.django_db
-@mock.patch('app.abstract.custom_manager.get_current_tenant')
-def test_wagtail_serve_pattern(mock_get_current_tenant, test_domain):
-    mock_get_current_tenant.return_value = test_domain.tenant
+@pytest.mark.usefixtures('current_tenant')
+def test_wagtail_serve_pattern():
     from app.urls import urls_tenant
 
     # The last re_path should be wagtail's catch-all

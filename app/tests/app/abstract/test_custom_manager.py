@@ -1,16 +1,15 @@
 """Unit tests for the custom model manager."""
 
-import os
 from unittest import mock
 
 import pytest
 
-from django.conf import settings
 from django.core.exceptions import ObjectDoesNotExist
 from django.db.utils import ProgrammingError
 
 from app.abstract import custom_manager
 from app.abstract.custom_manager import CustomQuerySet
+from domain.models import TaskList
 
 
 def test_as_manager_returns_manager():
@@ -30,67 +29,33 @@ def test_include_attrs_calls_annotate_and_prefetch():
         mock_qs.include_attrs.assert_called_with('foo')
 
 
-def test_get_queryset_tenant_scoped(custom_manager_instance, test_model):
-    tenant = mock.Mock()
-    tenant.pk = 1
-    with mock.patch.object(custom_manager, 'get_current_tenant', return_value=tenant):
-        custom_manager_instance.model = test_model
-        qs = mock.Mock(spec=custom_manager.CustomQuerySet)
-        with mock.patch.object(custom_manager, 'CustomQuerySet', return_value=qs):
-            qs.filter.return_value = qs
-            qs.include_attrs.return_value = qs
-            result = custom_manager_instance.get_queryset()
-            assert result is qs
-            assert qs.filter.called
+@pytest.mark.django_db
+def test_a_bound_tenant_sees_only_its_own_rows(task_lists_in_two_projects, as_tenant, test_tenant):
+    ours, _ = task_lists_in_two_projects
+
+    with as_tenant(test_tenant):
+        assert list(TaskList.objects.all()) == [ours]
 
 
-def test_get_queryset_runtimeerror_in_dev(custom_manager_instance, test_model):
-    def raise_runtime():
-        raise RuntimeError
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ('debug', 'env', 'fails_open'),
+    [
+        (True, 'development', True),
+        (False, 'staging', True),
+        (False, 'production', True),
+        (False, 'test', False),
+    ],
+)
+def test_with_no_tenant_bound(task_lists_in_two_projects, settings, monkeypatch, debug, env, fails_open):
+    settings.DEBUG = debug
+    monkeypatch.setenv('ENV', env)
 
-    with mock.patch.object(custom_manager, 'get_current_tenant', raise_runtime):
-        custom_manager_instance.model = test_model
-        qs = mock.Mock(spec=custom_manager.CustomQuerySet)
-        with mock.patch.object(custom_manager, 'CustomQuerySet', return_value=qs):
-            qs.filter.return_value = qs
-            qs.include_attrs.return_value = qs
-            with (
-                mock.patch.object(settings, 'DEBUG', True),
-                mock.patch.dict(os.environ, {'ENV': 'development'}),
-                pytest.raises(RuntimeError),
-            ):
-                custom_manager_instance.get_queryset()
-
-
-def test_get_queryset_runtimeerror_in_prod(custom_manager_instance, test_model):
-    def raise_runtime():
-        raise RuntimeError
-
-    with mock.patch.object(custom_manager, 'get_current_tenant', raise_runtime):
-        custom_manager_instance.model = test_model
-        qs = mock.Mock(spec=custom_manager.CustomQuerySet)
-        with mock.patch.object(custom_manager, 'CustomQuerySet', return_value=qs):
-            qs.filter.return_value = qs
-            qs.include_attrs.return_value = qs
-            with (
-                mock.patch.object(settings, 'DEBUG', False),
-                mock.patch.dict(os.environ, {'ENV': 'production'}),
-                pytest.raises(RuntimeError),
-            ):
-                custom_manager_instance.get_queryset()
-
-
-def test_get_queryset_runtimeerror_returns_unfiltered(custom_manager_instance, test_model):
-    custom_manager_instance.model = test_model
-    qs = mock.Mock(spec=custom_manager.CustomQuerySet)
-    with mock.patch.object(custom_manager, 'CustomQuerySet', return_value=qs):
-        qs.filter.return_value = qs
-        qs.include_attrs.return_value = qs
-        with (
-            mock.patch.object(settings, 'DEBUG', True),
-            mock.patch.dict(os.environ, {'ENV': 'development'}),
-        ):
-            assert qs == custom_manager_instance.get_queryset()
+    if fails_open:
+        assert set(TaskList.objects.all()) == set(task_lists_in_two_projects)
+    else:
+        with pytest.raises(RuntimeError, match='not bound'):
+            list(TaskList.objects.all())
 
 
 def test_include_attrs_unique(test_model):
@@ -247,48 +212,6 @@ def test_include_attrs_uses_parent_model_for_mti():
         assert f'domain_{Parent.__name__.lower()}_related' in called_kwargs
         mock_qs.prefetch_related.assert_called_with('attributes')
         mock_qs.annotate.assert_called()
-
-
-@pytest.mark.parametrize(
-    ('debug', 'env', 'should_fallback'),
-    [
-        (True, 'development', True),
-        (False, 'production', True),
-        (False, 'staging', True),
-        (False, 'other', False),
-    ],
-)
-def test_filter_tenant_runtimeerror_fallback(debug, env, should_fallback):
-    # Setup
-    manager = custom_manager.CustomManager()
-    manager.model = type('Dummy', (), {'is_tenanted': True})  # minimal model with is_tenanted
-
-    qs = mock.Mock()
-
-    # Simulate qs.filter raising RuntimeError on first call, then returning qs on fallback
-    def filter_side_effect(*args, **kwargs):
-        if args or kwargs:
-            if should_fallback:
-                return qs
-            raise RuntimeError
-        return qs
-
-    qs.filter.side_effect = filter_side_effect
-
-    # Patch get_current_tenant to return a dummy with pk
-    with (
-        mock.patch.object(custom_manager, 'get_current_tenant', return_value=mock.Mock(pk=1)),
-        mock.patch.object(custom_manager, 'CustomQuerySet', return_value=qs),
-        mock.patch.object(custom_manager.settings, 'DEBUG', debug),
-        mock.patch.dict(os.environ, {'ENV': env}),
-    ):
-        if should_fallback:
-            result = manager.get_queryset()
-            assert result is qs
-            assert qs.filter.call_count >= 1
-        else:
-            with pytest.raises(RuntimeError):
-                manager.get_queryset()
 
 
 def test_unscoped_returns_queryset():

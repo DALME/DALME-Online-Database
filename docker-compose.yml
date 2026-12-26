@@ -1,18 +1,4 @@
 services:
-  ida.dns:
-    image: dockurr/dnsmasq
-    container_name: ida.dns
-    networks:
-      - app-network
-    volumes:
-      - ./config/dnsmasq.conf:/etc/dnsmasq.conf
-    restart: always
-    cap_add:
-      - NET_ADMIN
-    ports:
-      - "5335:5335/tcp"
-      - "5335:5335/udp"
-
   ida.app:
     image: ida.app:dev
     container_name: ida.app
@@ -22,10 +8,11 @@ services:
       target: "development"
     environment:
       ENV_FILE: /opt/app/env.app
-      LOG_LEVEL: ERROR
+      LOG_LEVEL: INFO
       OAUTH_CLIENT_ID: oauth.ida.development
       OAUTH_CLIENT_SECRET: django-insecure-development-environment-oauth-client-secret
-      OIDC_RSA_PRIVATE_KEY: /opt/app/oidc.key
+      DEV_PORT: ${DEV_PORT:-8000}
+      NOTEBOOK_PORT: ${NOTEBOOK_PORT:-8888}
       POSTGRES_DB: ida
       POSTGRES_HOST: ida.db
       POSTGRES_PASSWORD: ida
@@ -41,7 +28,6 @@ services:
     volumes:
       - ./app:/opt/app
       - ./config/env.web.dev:/opt/app/env.app
-      - ./config/oidc.key:/opt/app/oidc.key
       - ./notebooks:/opt/app/notebooks
       - ./notebooks/ipython:/root/.ipython/profile_default
     restart: unless-stopped
@@ -62,7 +48,16 @@ services:
       NODE_ENV: development
       VITE_INSPECT_ACTORS: "true"
       VITE_OAUTH_CLIENT_ID: oauth.ida.development
+      DEV_PORT: ${DEV_PORT:-8000}
     volumes:
+      - ./ui/.eslintignore:/opt/ui/.eslintignore
+      - ./ui/.eslintrc.cjs:/opt/ui/.eslintrc.cjs
+      - ./ui/.prettierrc:/opt/ui/.prettierrc
+      - ./ui/package.json:/opt/ui/package.json
+      - ./ui/quasar.config.js:/opt/ui/quasar.config.js
+      - ./ui/vitest.config.js:/opt/ui/vitest.config.js
+      - ./ui/public:/opt/ui/public
+      - ./ui/test:/opt/ui/test
       - ./ui/src:/opt/ui/src
     networks:
       - app-network
@@ -100,8 +95,8 @@ services:
     networks:
       - app-network
     ports:
-      - "8000:80"
-      - "8888:8888"
+      - "${DEV_PORT:-8000}:80"
+      - "${NOTEBOOK_PORT:-8888}:8888"
 
   ida.es:
     image: elasticsearch:7.8.0
@@ -120,11 +115,14 @@ services:
     networks:
       - app-network
     ports:
-      - "9200:9200"
+      - "${ES_PORT:-9200}:9200"
 
   ida.deploy:
     image: ida.deploy:dev
     container_name: ida.deploy
+    # The deploy.* targets start it on demand with `docker compose run`, and
+    # `up --build` skips it, so the build targets build it by name.
+    profiles: [deploy]
     build:
       context: ./
       dockerfile: ./config/docker/Dockerfile.deploy
@@ -149,7 +147,7 @@ services:
       - app-network
     restart: unless-stopped
     ports:
-      - "8002:8002"
+      - "${DOCS_PORT:-8002}:8002"
 
   ida.pgadmin:
     container_name: ida.pgadmin
@@ -163,7 +161,7 @@ services:
     networks:
       - app-network
     ports:
-      - "5050:80"
+      - "${PGADMIN_PORT:-5050}:80"
 
   rs.db:
     image: mysql:5.7.27

@@ -2,9 +2,108 @@
 
 import json
 import os
+from datetime import timedelta
 from unittest import mock
 
+import pytest
+from django_tenants.utils import tenant_context
+from jwcrypto import jwk
+
+from django.conf import settings
+from django.core.exceptions import ImproperlyConfigured
+
 import app.settings as settings_mod
+
+CONFIGURATIONS = [
+    (settings_mod.Development, 'development'),
+    (settings_mod.Test, 'test'),
+    (settings_mod.CI, 'ci'),
+    (settings_mod.Production, 'production'),
+    (settings_mod.Staging, 'staging'),
+]
+
+
+@pytest.mark.django_db
+def test_the_wagtail_site_name_is_the_current_projects(test_tenant, other_tenant):
+    with tenant_context(test_tenant):
+        assert test_tenant.name == settings.WAGTAIL_SITE_NAME
+    with tenant_context(other_tenant):
+        assert test_tenant.name != settings.WAGTAIL_SITE_NAME
+        assert other_tenant.name == settings.WAGTAIL_SITE_NAME
+
+
+def test_token_expiries_default_to_seconds():
+    assert timedelta(hours=1).total_seconds() == settings_mod.Base.OAUTH2_ACCESS_TOKEN_EXPIRY
+    assert timedelta(weeks=2).total_seconds() == settings_mod.Base.OAUTH2_REFRESH_TOKEN_COOKIE_EXPIRY
+    assert isinstance(settings_mod.Base.OAUTH2_ACCESS_TOKEN_EXPIRY, int)
+    assert isinstance(settings_mod.Base.OAUTH2_REFRESH_TOKEN_COOKIE_EXPIRY, int)
+
+
+def test_the_default_database_checks_and_times_out_connections():
+    default = settings_mod.Development().DATABASES['default']
+
+    assert default['CONN_HEALTH_CHECKS'] is True
+    assert default['OPTIONS']['connect_timeout'] > 0
+
+
+@pytest.mark.django_db
+def test_connections_come_from_a_pool():
+    from django.db import connection
+
+    assert connection.pool is not None
+
+
+def test_pooled_connections_reset_the_tenant_schema_on_every_cursor():
+    # django-tenants re-sets the search path per cursor unless this is set, so
+    # a connection back from the pool never keeps the previous tenant's schema.
+    from django.conf import settings
+
+    assert not getattr(settings, 'TENANT_LIMIT_SET_CALLS', False)
+
+
+def test_ci_runs_the_suite_on_the_test_storages():
+    assert settings_mod.CI.STORAGES == settings_mod.Test.STORAGES
+
+
+@pytest.mark.parametrize(('configuration', 'env'), CONFIGURATIONS)
+def test_each_configuration_loads_under_its_own_env(configuration, env):
+    with mock.patch.object(configuration, 'ENV', env):
+        configuration.setup()
+
+
+@pytest.mark.parametrize(('configuration', 'env'), CONFIGURATIONS)
+def test_each_configuration_refuses_any_other_env(configuration, env):
+    with (
+        mock.patch.object(configuration, 'ENV', f'not-{env}'),
+        pytest.raises(ImproperlyConfigured, match=configuration.__name__),
+    ):
+        configuration.setup()
+
+
+def test_no_middleware_is_registered_twice():
+    middleware = settings_mod.Base.MIDDLEWARE
+
+    assert len(middleware) == len(set(middleware))
+
+
+def console_renderer(configuration):
+    logging = configuration().LOGGING
+    formatter = logging['handlers']['console']['formatter']
+    return logging['formatters'][formatter]['processor']
+
+
+@pytest.mark.parametrize('configuration', [settings_mod.Production, settings_mod.Staging])
+def test_deploy_logs_carry_no_colour(configuration):
+    with mock.patch.object(configuration, 'ENV', configuration.__name__.lower()):
+        render = console_renderer(configuration)
+
+    assert '\x1b[' not in render(None, 'info', {'event': 'request_started'})
+
+
+def test_development_logs_carry_colour():
+    render = console_renderer(settings_mod.Development)
+
+    assert '\x1b[' in render(None, 'info', {'event': 'request_started'})
 
 
 def test_tenanttypes_enum():
@@ -124,6 +223,29 @@ def test_test_storages():
     assert storages['avatars']['BACKEND'] == 'django.core.files.storage.memory.InMemoryStorage'
 
 
+def test_url_protocol_and_port_follow_the_environment():
+    with mock.patch.dict(os.environ, {'DEV_PORT': '8000'}):
+        dev = settings_mod.Development()
+        assert dev.URL_PROTOCOL == 'http://'
+        assert dev.URL_PORT == ':8000'
+
+    with mock.patch.dict(os.environ, {'DEV_PORT': '8001'}):
+        assert dev.URL_PORT == ':8001'
+
+    with mock.patch.object(settings_mod.Production, 'ENV', 'production'):
+        prod = settings_mod.Production()
+        assert prod.URL_PROTOCOL == 'https://'
+        assert prod.URL_PORT == ''
+
+
+def test_development_cors_allowed_origins_follow_the_notebook_port():
+    with mock.patch.dict(os.environ, {'NOTEBOOK_PORT': '8889'}):
+        origins = settings_mod.Development().CORS_ALLOWED_ORIGINS
+
+    assert 'http://localhost:8889' in origins
+    assert 'http://localhost:8888' not in origins
+
+
 def test_production_properties():
     with mock.patch.dict(
         os.environ,
@@ -165,6 +287,16 @@ def test_production_elasticsearch_dsl():
         assert es['default']['http_auth'] == ('esuser', 'espass')
         assert es['default']['use_ssl'] is True
         assert es['default']['verify_certs'] is True
+
+
+def test_development_oauth2_provider():
+    with mock.patch.dict(os.environ):
+        os.environ.pop('OIDC_RSA_PRIVATE_KEY', None)
+        dev = settings_mod.Development()
+        key = jwk.JWK.from_pem(dev.OAUTH2_PROVIDER['OIDC_RSA_PRIVATE_KEY'].encode())
+
+    assert key['kty'] == 'RSA'
+    assert key.has_private
 
 
 def test_production_oauth2_provider():

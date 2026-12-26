@@ -6,11 +6,9 @@ import pytest
 
 from django.conf import settings
 
-from oauth.models import Application
-
 
 @pytest.fixture
-def oauth_application(test_domain):
+def oauth_application(test_domain, factories):
     """Inject an OAuth application."""
     client_id = settings.OAUTH_CLIENT_ID
     client_secret = settings.OAUTH_CLIENT_SECRET
@@ -26,7 +24,7 @@ def oauth_application(test_domain):
         **settings.OAUTH2_APPLICATION_DEFAULTS,
     }
 
-    return Application.objects.create(**kwargs)
+    return factories.oauth_applications.create(**kwargs)
 
 
 @pytest.fixture
